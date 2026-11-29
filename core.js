@@ -125,10 +125,23 @@ let ringInterval = null;
 let activeSystemNotifications = [];
 let isInitialLoadDone = false;
 let serverTimeOffsetMs = 0;
+let cloudSyncHoldUntil = 0;
 
 let splashStartTime = 0;
 let isFirebaseFirstLoaded = false;
 let isSplashHidden = false;
+
+// 判斷目前是否處於「等待雲端同步」保護期（防止舊快取搶先結算或回寫覆蓋雲端）
+function isCloudSyncProtected() {
+    if (!hasFirebase || !dbRef) return false;
+    if (!isInitialLoadDone) return true;
+    return Date.now() < cloudSyncHoldUntil;
+}
+
+function holdCloudSyncBriefly(ms = 3000) {
+    if (!hasFirebase || !dbRef) return;
+    cloudSyncHoldUntil = Math.max(cloudSyncHoldUntil, Date.now() + ms);
+}
 
 // 3. 載入動畫 & 伺服器時間校準
 function startSplashLoader() {
@@ -177,6 +190,13 @@ function setupAutoTimeSync() {
                 serverTimeOffsetMs = offset;
                 if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
                 if (typeof updateTimeline === 'function') updateTimeline(true);
+            }
+        });
+
+        // 監聽連線恢復（例如電腦休眠喚醒、網路重連），先鎖定 3 秒等最新雲端資料抵達
+        db.ref(".info/connected").on("value", (snap) => {
+            if (snap.val() === true) {
+                holdCloudSyncBriefly(3000);
             }
         });
     } catch (e) {
@@ -418,26 +438,31 @@ function applySerializedData(data) {
         const d = data[acc.id];
         if (!d) return;
         ['soldiers', 'tech', 'master', 'sunlight'].forEach(cat => {
-            if (Array.isArray(d[cat]) && d[cat].length > 0) {
-                store[acc.id][cat] = d[cat].map(it => {
-                    if (it.id >= nextId) nextId = it.id + 1;
+            const rawList = Array.isArray(d[cat])
+                ? d[cat]
+                : (d[cat] && typeof d[cat] === 'object' ? Object.values(d[cat]).filter(Boolean) : null);
+
+            if (rawList && rawList.length > 0) {
+                store[acc.id][cat] = rawList.map(it => {
+                    const numId = Number(it.id) || nextId++;
+                    if (numId >= nextId) nextId = numId + 1;
                     return {
-                        id: it.id,
+                        id: numId,
                         d: Number(it.d) || 0,
                         h: Number(it.h) || 0,
                         m: Number(it.m) || 0,
-                        endTime: it.endTime ? new Date(it.endTime) : null
+                        endTime: it.endTime ? new Date(Number(it.endTime)) : null
                     };
                 });
             }
         });
         store[acc.id].soldierJobTime = d.soldierJobTime || '';
-        store[acc.id].soldierJobDate = d.soldierJobDate ? new Date(d.soldierJobDate) : null;
+        store[acc.id].soldierJobDate = d.soldierJobDate ? new Date(Number(d.soldierJobDate)) : null;
         store[acc.id].soldierJobConfirmed = !!d.soldierJobConfirmed;
         store[acc.id].soldierJobManual = !!d.soldierJobManual;
 
         store[acc.id].techJobTime = d.techJobTime || '';
-        store[acc.id].techJobDate = d.techJobDate ? new Date(d.techJobDate) : null;
+        store[acc.id].techJobDate = d.techJobDate ? new Date(Number(d.techJobDate)) : null;
         store[acc.id].techJobConfirmed = !!d.techJobConfirmed;
         store[acc.id].techJobManual = !!d.techJobManual;
     });
@@ -447,11 +472,18 @@ function applySerializedData(data) {
     }
 }
 
-function saveState() {
-    // 重要防護：有連 Firebase 時，若尚未完成首次雲端載入，嚴禁拿本機舊快取覆蓋雲端
+function saveState(isUserAction = true) {
+    // 重要防護：有連 Firebase 時，若尚未完成首次雲端載入或正處於重連同步保護期，攔截非主動寫入以防止舊資料覆蓋雲端
     if (hasFirebase && dbRef && !isInitialLoadDone) {
         console.warn("尚未完成首次雲端同步，已攔截寫入以防止舊資料覆蓋雲端");
         return;
+    }
+    if (!isUserAction && isCloudSyncProtected()) {
+        return;
+    }
+
+    if (isUserAction) {
+        cloudSyncHoldUntil = 0;
     }
 
     const payload = serializeStore();
@@ -498,6 +530,7 @@ function setupFirebaseListeners() {
     const syncBadge = document.getElementById('syncBadge');
     if (!hasFirebase || !dbRef) {
         isInitialLoadDone = true;
+        cloudSyncHoldUntil = 0;
         if (syncBadge) {
             syncBadge.className = 'sync-badge error';
             syncBadge.innerText = '💾 本地儲存模式';
@@ -513,6 +546,8 @@ function setupFirebaseListeners() {
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(val)); } catch (e) {}
         }
         isInitialLoadDone = true;
+        cloudSyncHoldUntil = 0;
+
         if (syncBadge) {
             syncBadge.className = 'sync-badge connected';
             syncBadge.innerText = '🟢 雲端已同步';
@@ -545,6 +580,7 @@ function setupFirebaseListeners() {
         notifyDataReadyForSplash();
     }, (err) => {
         isInitialLoadDone = true;
+        cloudSyncHoldUntil = 0;
         if (syncBadge) {
             syncBadge.className = 'sync-badge error';
             syncBadge.innerText = '⚠️ 雲端連線異常';
