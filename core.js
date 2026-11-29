@@ -193,7 +193,7 @@ function setupAutoTimeSync() {
             }
         });
 
-        // 監聽連線恢復（例如電腦休眠喚醒、網路重連），先鎖定 3 秒等最新雲端資料抵達
+        // 監聽連線恢復（例如電腦休眠喚醒、網絡閃斷重連），先鎖定 3 秒等最新雲端資料抵達
         db.ref(".info/connected").on("value", (snap) => {
             if (snap.val() === true) {
                 holdCloudSyncBriefly(3000);
@@ -384,12 +384,16 @@ async function saveProfileEditModal() {
 }
 
 // 6. Firebase 與本地儲存資料序列化
-function serializeStore() {
+function serializeStore(customTimestamp = null) {
+    const stamp = typeof customTimestamp === 'number'
+        ? customTimestamp
+        : Math.max(Date.now(), latestStateUpdatedAt + 1);
+
     const out = {
         showSunlightEvent: showSunlightEvent,
         resources: typeof resourcesStore !== 'undefined' ? resourcesStore : {},
         mobilization: typeof serializeMobilizationStore === 'function' ? serializeMobilizationStore() : {},
-        updatedAt: Date.now()
+        updatedAt: stamp
     };
     accounts.forEach(acc => {
         const s = store[acc.id];
@@ -414,7 +418,7 @@ function serializeStore() {
 function applySerializedData(data) {
     if (!data || typeof data !== 'object') return;
     if (typeof data.updatedAt === 'number') {
-        latestStateUpdatedAt = data.updatedAt;
+        latestStateUpdatedAt = Math.max(latestStateUpdatedAt, data.updatedAt);
     }
     if (typeof data.showSunlightEvent === 'boolean') {
         showSunlightEvent = data.showSunlightEvent;
@@ -542,6 +546,11 @@ function setupFirebaseListeners() {
     dbRef.on("value", (snap) => {
         const val = snap.val();
         if (val) {
+            // 防倒蓋保護：若重連時收到比本地操作更舊的快照，直接忽略，防止舊計時覆蓋新倒數
+            if (isInitialLoadDone && typeof val.updatedAt === 'number' && latestStateUpdatedAt > 0 && val.updatedAt < latestStateUpdatedAt) {
+                console.warn("已攔截較舊的雲端快照，防止覆蓋最新計時");
+                return;
+            }
             applySerializedData(val);
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(val)); } catch (e) {}
         }
