@@ -528,6 +528,11 @@ function updateTimeline(force = false) {
 
 // 3. 每秒倒數、到期通知、10 分鐘冷卻結束推播與過期自動解鎖
 function tickTimers() {
+    // 重要防護：首次雲端載入完成前，或剛重連／喚醒正在等待雲端同步時，嚴禁結算舊快取
+    if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
+        return;
+    }
+
     const now = getAccurateNow();
     const nowMs = now.getTime();
     let anyStateChanged = false;
@@ -554,7 +559,10 @@ function tickTimers() {
                     const evKey = `timer_${acc.id}_${cat}_${it.id}_${endMs}`;
                     it.endTime = null;
                     anyStateChanged = true;
-                    if (!triggeredEventKeys.has(evKey)) {
+
+                    // 若過期超過 30 分鐘才被偵測到（代表裝置離線多日），僅靜默清除狀態，不重複轟炸舊提醒
+                    const isRecentCompletion = (nowMs - endMs) < 30 * 60 * 1000;
+                    if (isRecentCompletion && !triggeredEventKeys.has(evKey)) {
                         triggeredEventKeys.add(evKey);
                         pushNotificationEvent({
                             id: evKey,
@@ -624,7 +632,7 @@ function tickTimers() {
 
     if (anyStateChanged) {
         if (!isTimerInputEditing && !isJobSelectActive && !isFrontSelectFocused) renderGrid();
-        saveState();
+        saveState(false);
     }
 
     updateTimeline(false);
@@ -632,7 +640,13 @@ function tickTimers() {
 
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
-        tickTimers();
+        // 喚醒分頁或解除休眠時，先保留 2 秒讓 Firebase 同步最新雲端狀態，再恢復倒數結算
+        if (typeof holdCloudSyncBriefly === 'function') {
+            holdCloudSyncBriefly(2000);
+        }
+        setTimeout(() => {
+            tickTimers();
+        }, 2050);
     }
 });
 
