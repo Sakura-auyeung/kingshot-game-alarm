@@ -51,6 +51,9 @@ function deleteTimerItem(accId, category, id) {
     isTimerInputEditing = false;
     if (store[accId][category].length <= 1) {
         store[accId][category][0].endTime = null;
+        store[accId][category][0].d = 0;
+        store[accId][category][0].h = 0;
+        store[accId][category][0].m = 0;
     } else {
         store[accId][category] = store[accId][category].filter(it => it.id !== id);
     }
@@ -528,7 +531,6 @@ function updateTimeline(force = false) {
 
 // 3. 每秒倒數、到期通知、10 分鐘冷卻結束推播與過期自動解鎖
 function tickTimers() {
-    // 重要防護：首次雲端載入完成前，或剛重連／喚醒正在等待雲端同步時，嚴禁結算舊快取
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
         return;
     }
@@ -557,10 +559,13 @@ function tickTimers() {
                     el.innerText = formatCountdown(remain);
                 } else if (remain <= 0) {
                     const evKey = `timer_${acc.id}_${cat}_${it.id}_${endMs}`;
+                    // 計時完結後自動歸 0（0天 00時 00分）
                     it.endTime = null;
+                    it.d = 0;
+                    it.h = 0;
+                    it.m = 0;
                     anyStateChanged = true;
 
-                    // 若過期超過 30 分鐘才被偵測到（代表裝置離線多日），僅靜默清除狀態，不重複轟炸舊提醒
                     const isRecentCompletion = (nowMs - endMs) < 30 * 60 * 1000;
                     if (isRecentCompletion && !triggeredEventKeys.has(evKey)) {
                         triggeredEventKeys.add(evKey);
@@ -586,7 +591,6 @@ function tickTimers() {
             const jobMs = job.date.getTime();
             const diff = jobMs - nowMs;
 
-            // 預約時間到達提醒（僅限「已確認預約」的職位才推送通知與響鈴）
             if (job.conf && diff <= 0 && diff > -10 * 60 * 1000) {
                 const jKey = `job_${acc.id}_${job.type}_${jobMs}`;
                 if (!triggeredEventKeys.has(jKey)) {
@@ -602,7 +606,6 @@ function tickTimers() {
                 }
             }
 
-            // 已確認職位過了 10 分鐘冷卻期：自動推送重新預約待辦到鈴鐺
             if (job.conf && nowMs - jobMs >= 10 * 60 * 1000 && nowMs - jobMs < 24 * 3600 * 1000) {
                 const cdKey = `cooldown_${acc.id}_${job.type}_${jobMs}`;
                 if (!triggeredEventKeys.has(cdKey)) {
@@ -640,7 +643,6 @@ function tickTimers() {
 
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
-        // 喚醒分頁或解除休眠時，先保留 2 秒讓 Firebase 同步最新雲端狀態，再恢復倒數結算
         if (typeof holdCloudSyncBriefly === 'function') {
             holdCloudSyncBriefly(2000);
         }
@@ -779,7 +781,6 @@ function init() {
     setupAutoTimeSync();
     fetchAllProfiles();
 
-    // 若無 Firebase 才立即執行 tickTimers；有 Firebase 則等首次雲端資料抵達後由監聽器觸發，避免舊快取誤蓋雲端
     if (!hasFirebase || !dbRef) {
         tickTimers();
     }
