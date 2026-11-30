@@ -35,7 +35,7 @@ const STORAGE_KEY = "multi_account_alarm_local_backup";
 const PROFILE_STORAGE_KEY = "multi_account_profiles_backup";
 const NOTIF_HISTORY_KEY = "multi_account_notif_history_v2";
 const ORIGINAL_TITLE = "多帳戶鬧鐘與職位助手";
-const KVK_API_PASSWORD = "K1177-uaU9_hnlqA3Uc6MJEHhpn17AQA";
+const KVK_SITE_PASSWORD = "K1177-uaU9_hnlqA3Uc6MJEHhpn17AQA";
 
 const accounts = [
     { id: 'h', name: 'h', isMain: false, faceFile: 'chara_face_2-1.png' },
@@ -194,6 +194,7 @@ function setupAutoTimeSync() {
             }
         });
 
+        // 監聽連線恢復（例如電腦休眠喚醒、網絡閃斷重連），先鎖定 3 秒等最新雲端資料抵達
         db.ref(".info/connected").on("value", (snap) => {
             if (snap.val() === true) {
                 holdCloudSyncBriefly(3000);
@@ -233,13 +234,11 @@ function formatCountdown(ms) {
     return `${formatPad(h)}:${formatPad(m)}:${formatPad(s)}`;
 }
 
-// 統一改回遊戲標準單位 M（兩位小數，例如 438.27M）
+// 統一顯示遊戲標準戰力單位 M（保留兩位小數，如 438.27M）
 function formatPower(num) {
-    if (!num || isNaN(num)) return '0';
+    if (!num || isNaN(num)) return '0.00M';
     const n = Number(num);
-    if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-    return n.toLocaleString();
+    return (n / 1e6).toFixed(2) + 'M';
 }
 
 function getDayTagHtml(targetDate) {
@@ -254,17 +253,17 @@ function getDayTagHtml(targetDate) {
     return '';
 }
 
-// 明日藍色粗框（due-tomorrow）：必須同時為「明天」且「剩餘時間 <= 24 小時」
+// 明日藍色粗框條件：日期為明天 AND 剩餘時間在 24 小時之內
 function getDueBorderClass(targetDate) {
     if (!targetDate || isNaN(targetDate.getTime())) return '';
     const now = getAccurateNow();
-    const remainMs = targetDate.getTime() - now.getTime();
+    const diffMs = targetDate.getTime() - now.getTime();
     const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startTarget = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
     const diffDays = Math.round((startTarget - startToday) / 86400000);
 
     if (diffDays === 0) return 'due-today';
-    if (diffDays === 1 && remainMs > 0 && remainMs <= 24 * 3600 * 1000) return 'due-tomorrow';
+    if (diffDays === 1 && diffMs > 0 && diffMs <= 24 * 3600 * 1000) return 'due-tomorrow';
     return '';
 }
 
@@ -278,36 +277,35 @@ function escapeAttr(str) {
     return String(str).replace(/'/g, "\\'").replace(/"/g, "&quot;");
 }
 
-// 5. 外部角色戰力與頭像 API 同步（支援 KVK 密碼驗證）& 雙欄位編輯彈窗
+// 5. 外部角色戰力與頭像 API 同步（支援 KVK 密碼驗證）
 async function fetchSingleProfile(accId) {
     const p = profiles[accId];
     if (!p || !p.queryName) return false;
 
-    const params = new URLSearchParams({
-        name: p.queryName,
-        alliance: p.queryAlliance || '',
-        password: KVK_API_PASSWORD,
-        token: KVK_API_PASSWORD,
-        key: KVK_API_PASSWORD
-    });
-
-    const primaryUrl = `https://k1177ks.vercel.app/api/governor-profile?${params.toString()}`;
-    const backupUrl = `https://kingdom-1177.vercel.app/api/governor-profile?${params.toString()}`;
+    const baseQuery = `name=${encodeURIComponent(p.queryName)}&alliance=${encodeURIComponent(p.queryAlliance || '')}&password=${encodeURIComponent(KVK_SITE_PASSWORD)}`;
+    const primaryUrl = `https://k1177ks.vercel.app/api/governor-profile?${baseQuery}`;
+    const legacyUrl = `https://kingdom-1177.vercel.app/api/governor-profile?${baseQuery}`;
 
     const attempts = [
+        // 1. 直連新版 k1177ks（Query 帶密碼，無額外 Header 避免觸發 CORS 預檢）
         { url: primaryUrl, options: { cache: 'no-store' } },
+        // 2. 直連帶 Header 密碼驗證
         {
-            url: `https://k1177ks.vercel.app/api/governor-profile?name=${encodeURIComponent(p.queryName)}&alliance=${encodeURIComponent(p.queryAlliance || '')}`,
+            url: primaryUrl,
             options: {
                 cache: 'no-store',
                 headers: {
-                    'Authorization': `Bearer ${KVK_API_PASSWORD}`,
-                    'x-site-password': KVK_API_PASSWORD
+                    'x-site-password': KVK_SITE_PASSWORD,
+                    'x-password': KVK_SITE_PASSWORD,
+                    'Authorization': `Bearer ${KVK_SITE_PASSWORD}`
                 }
             }
         },
-        { url: backupUrl, options: { cache: 'no-store' } },
-        { url: `https://corsproxy.io/?${encodeURIComponent(primaryUrl)}`, options: { cache: 'no-store' } }
+        // 3. 備援 CORS 代理（若伺服器未開放 GitHub Pages 跨網域讀取）
+        { url: `https://corsproxy.io/?${encodeURIComponent(primaryUrl)}`, options: { cache: 'no-store' } },
+        { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(primaryUrl)}`, options: { cache: 'no-store' } },
+        // 4. 舊網域備援
+        { url: legacyUrl, options: { cache: 'no-store' } }
     ];
 
     for (const attempt of attempts) {
@@ -323,10 +321,10 @@ async function fetchSingleProfile(accId) {
                     name: gov.name || p.queryName,
                     alliance: gov.alliance || p.queryAlliance,
                     levelLabel: gov.levelLabel || (gov.tg ? `TG${gov.tg}` : `Lv.${gov.townCenter || ''}`),
-                    power: gov.power || 0,
+                    power: gov.power || profiles[accId].power || 0,
                     powerRank: gov.powerRank || null,
                     avatar: gov.avatar || profiles[accId].avatar,
-                    lastFetched: new Date().toISOString()
+                    lastFetched: gov.snapshotAt || new Date().toISOString()
                 };
                 return true;
             }
@@ -608,6 +606,7 @@ function setupFirebaseListeners() {
         }
         if (typeof updateTimeline === 'function') updateTimeline(true);
         if (typeof tickTimers === 'function') tickTimers();
+        if (typeof renderBellUI === 'function') renderBellUI(false);
         notifyDataReadyForSplash();
     }, (err) => {
         isInitialLoadDone = true;
