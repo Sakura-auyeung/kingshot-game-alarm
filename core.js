@@ -35,6 +35,7 @@ const STORAGE_KEY = "multi_account_alarm_local_backup";
 const PROFILE_STORAGE_KEY = "multi_account_profiles_backup";
 const NOTIF_HISTORY_KEY = "multi_account_notif_history_v2";
 const ORIGINAL_TITLE = "多帳戶鬧鐘與職位助手";
+const KVK_API_PASSWORD = "K1177-uaU9_hnlqA3Uc6MJEHhpn17AQA";
 
 const accounts = [
     { id: 'h', name: 'h', isMain: false, faceFile: 'chara_face_2-1.png' },
@@ -54,7 +55,7 @@ let profiles = {
         name: 'Howard',
         alliance: '777',
         levelLabel: 'TG6',
-        power: 279000000,
+        power: 284000000,
         powerRank: null,
         avatar: '',
         lastFetched: null
@@ -65,8 +66,8 @@ let profiles = {
         name: 'Zoey',
         alliance: 'TER',
         levelLabel: 'TG8',
-        power: 430453250,
-        powerRank: 44,
+        power: 438266525,
+        powerRank: 48,
         avatar: 'https://got-global-avatar.akamaized.net/avatar/2026/11/07/v9JxWg_1794050377.png',
         lastFetched: null
     },
@@ -75,8 +76,8 @@ let profiles = {
         queryAlliance: '777',
         name: 'Patrick',
         alliance: '777',
-        levelLabel: 'TG5-3',
-        power: 264500000,
+        levelLabel: 'TG5',
+        power: 268000000,
         powerRank: null,
         avatar: '',
         lastFetched: null
@@ -193,7 +194,6 @@ function setupAutoTimeSync() {
             }
         });
 
-        // 監聽連線恢復（例如電腦休眠喚醒、網絡閃斷重連），先鎖定 3 秒等最新雲端資料抵達
         db.ref(".info/connected").on("value", (snap) => {
             if (snap.val() === true) {
                 holdCloudSyncBriefly(3000);
@@ -233,11 +233,12 @@ function formatCountdown(ms) {
     return `${formatPad(h)}:${formatPad(m)}:${formatPad(s)}`;
 }
 
+// 統一改回遊戲標準單位 M（兩位小數，例如 438.27M）
 function formatPower(num) {
     if (!num || isNaN(num)) return '0';
     const n = Number(num);
-    if (n >= 1e8) return (n / 1e8).toFixed(2) + ' 億';
-    if (n >= 1e4) return (n / 1e4).toFixed(1) + ' 萬';
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
     return n.toLocaleString();
 }
 
@@ -253,15 +254,17 @@ function getDayTagHtml(targetDate) {
     return '';
 }
 
+// 明日藍色粗框（due-tomorrow）：必須同時為「明天」且「剩餘時間 <= 24 小時」
 function getDueBorderClass(targetDate) {
     if (!targetDate || isNaN(targetDate.getTime())) return '';
     const now = getAccurateNow();
+    const remainMs = targetDate.getTime() - now.getTime();
     const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startTarget = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
     const diffDays = Math.round((startTarget - startToday) / 86400000);
 
     if (diffDays === 0) return 'due-today';
-    if (diffDays === 1) return 'due-tomorrow';
+    if (diffDays === 1 && remainMs > 0 && remainMs <= 24 * 3600 * 1000) return 'due-tomorrow';
     return '';
 }
 
@@ -275,20 +278,41 @@ function escapeAttr(str) {
     return String(str).replace(/'/g, "\\'").replace(/"/g, "&quot;");
 }
 
-// 5. 外部角色戰力與頭像 API 同步 & 雙欄位編輯彈窗
+// 5. 外部角色戰力與頭像 API 同步（支援 KVK 密碼驗證）& 雙欄位編輯彈窗
 async function fetchSingleProfile(accId) {
     const p = profiles[accId];
     if (!p || !p.queryName) return false;
 
-    const rawUrl = `https://kingdom-1177.vercel.app/api/governor-profile?name=${encodeURIComponent(p.queryName)}&alliance=${encodeURIComponent(p.queryAlliance || '')}`;
-    const candidateUrls = [
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(rawUrl)}`,
-        `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(rawUrl)}`
+    const params = new URLSearchParams({
+        name: p.queryName,
+        alliance: p.queryAlliance || '',
+        password: KVK_API_PASSWORD,
+        token: KVK_API_PASSWORD,
+        key: KVK_API_PASSWORD
+    });
+
+    const primaryUrl = `https://k1177ks.vercel.app/api/governor-profile?${params.toString()}`;
+    const backupUrl = `https://kingdom-1177.vercel.app/api/governor-profile?${params.toString()}`;
+
+    const attempts = [
+        { url: primaryUrl, options: { cache: 'no-store' } },
+        {
+            url: `https://k1177ks.vercel.app/api/governor-profile?name=${encodeURIComponent(p.queryName)}&alliance=${encodeURIComponent(p.queryAlliance || '')}`,
+            options: {
+                cache: 'no-store',
+                headers: {
+                    'Authorization': `Bearer ${KVK_API_PASSWORD}`,
+                    'x-site-password': KVK_API_PASSWORD
+                }
+            }
+        },
+        { url: backupUrl, options: { cache: 'no-store' } },
+        { url: `https://corsproxy.io/?${encodeURIComponent(primaryUrl)}`, options: { cache: 'no-store' } }
     ];
 
-    for (const targetUrl of candidateUrls) {
+    for (const attempt of attempts) {
         try {
-            const res = await fetch(targetUrl, { cache: 'no-store' });
+            const res = await fetch(attempt.url, attempt.options);
             if (!res.ok) continue;
             const text = await res.text();
             const data = JSON.parse(text);
@@ -477,7 +501,6 @@ function applySerializedData(data) {
 }
 
 function saveState(isUserAction = true) {
-    // 重要防護：有連 Firebase 時，若尚未完成首次雲端載入或正處於重連同步保護期，攔截非主動寫入以防止舊資料覆蓋雲端
     if (hasFirebase && dbRef && !isInitialLoadDone) {
         console.warn("尚未完成首次雲端同步，已攔截寫入以防止舊資料覆蓋雲端");
         return;
@@ -546,7 +569,6 @@ function setupFirebaseListeners() {
     dbRef.on("value", (snap) => {
         const val = snap.val();
         if (val) {
-            // 防倒蓋保護：若重連時收到比本地操作更舊的快照，直接忽略，防止舊計時覆蓋新倒數
             if (isInitialLoadDone && typeof val.updatedAt === 'number' && latestStateUpdatedAt > 0 && val.updatedAt < latestStateUpdatedAt) {
                 console.warn("已攔截較舊的雲端快照，防止覆蓋最新計時");
                 return;
