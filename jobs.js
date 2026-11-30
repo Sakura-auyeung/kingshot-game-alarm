@@ -90,7 +90,6 @@ function isJobInCooldown(accId, type, now = getAccurateNow()) {
     return diffMs >= 0 && diffMs < 10 * 60 * 1000;
 }
 
-// 當職位手動預約或確認後，自動把待辦清單中對應的冷卻提醒標記為已完成
 function autoResolveJobCooldownTodos(accId, type) {
     if (typeof notifHistory === 'undefined' || !Array.isArray(notifHistory)) return;
     const targetCat = type === 'soldier' ? 'cooldown_soldier' : 'cooldown_tech';
@@ -112,7 +111,6 @@ function autoResolveJobCooldownTodos(accId, type) {
     }
 }
 
-// 檢查跨帳號同職位撞期（20 分鐘內視為同時段相撞）
 function findSameJobCrossAccountConflicts(accId, type, targetDate) {
     if (!targetDate || isNaN(targetDate.getTime())) return [];
     const targetMs = targetDate.getTime();
@@ -154,8 +152,6 @@ function closeJobConflictModal() {
     if (modal) modal.classList.remove('open');
 }
 
-// 第一層防呆：紅框警示彈窗（與角色編輯彈窗同尺寸、無輸入框）
-// 若對方已確認則阻擋確認；若對方未確認則提供「依然確認 / 返回修改」
 function openJobConflictModal({ accId, type, targetDate, conflicts, onProceed }) {
     const modal = document.getElementById('jobConflictModal');
     const titleEl = document.getElementById('jobConflictModalTitle');
@@ -236,6 +232,8 @@ function autoSyncJobFromTimer(accId, type, endDate, forceSync = false) {
     store[accId][dateKey] = slot;
     store[accId][timeKey] = formatTimeHM(slot);
     store[accId][confKey] = false;
+
+    if (typeof renderBellUI === 'function') renderBellUI(false);
 }
 
 function applyJobTimeDirect(accId, type, targetDate, confirmed) {
@@ -255,17 +253,17 @@ function applyJobTimeDirect(accId, type, targetDate, confirmed) {
 
     if (typeof renderGrid === 'function') renderGrid();
     if (typeof updateTimeline === 'function') updateTimeline(true);
+    if (typeof renderBellUI === 'function') renderBellUI(false);
     saveState();
 }
 
-function setJobTime(accId, type, timeStr, confirmed = false) {
+function setJobTime(accId, type, timeStr, confirmed = false, onSuccess = null) {
     isJobSelectActive = false;
     const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
     const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
 
-    // 已確認鎖定狀態下，必須先解除鎖定才能修改時段（除非來自待辦直接確認）
     if (store[accId] && store[accId][confKey] && !confirmed) {
         if (typeof renderGrid === 'function') renderGrid();
         if (typeof updateTimeline === 'function') updateTimeline(true);
@@ -279,7 +277,9 @@ function setJobTime(accId, type, timeStr, confirmed = false) {
         store[accId][manualKey] = false;
         if (typeof renderGrid === 'function') renderGrid();
         if (typeof updateTimeline === 'function') updateTimeline(true);
+        if (typeof renderBellUI === 'function') renderBellUI(false);
         saveState();
+        if (typeof onSuccess === 'function') onSuccess();
         return;
     }
 
@@ -290,7 +290,6 @@ function setJobTime(accId, type, timeStr, confirmed = false) {
         d.setDate(d.getDate() + 1);
     }
 
-    // 檢查是否與他號同職位撞期（第一層防呆）
     const conflicts = findSameJobCrossAccountConflicts(accId, type, d);
     if (conflicts.length > 0) {
         openJobConflictModal({
@@ -298,19 +297,22 @@ function setJobTime(accId, type, timeStr, confirmed = false) {
             type,
             targetDate: d,
             conflicts,
-            onProceed: () => applyJobTimeDirect(accId, type, d, confirmed)
+            onProceed: () => {
+                applyJobTimeDirect(accId, type, d, confirmed);
+                if (typeof onSuccess === 'function') onSuccess();
+            }
         });
         return;
     }
 
     applyJobTimeDirect(accId, type, d, confirmed);
+    if (typeof onSuccess === 'function') onSuccess();
 }
 
 function shiftJobTime(accId, type, deltaMinutes) {
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
 
-    // 已確認鎖定狀態下，必須先解除鎖定才能微調時段
     if (store[accId] && store[accId][confKey]) {
         return;
     }
@@ -353,7 +355,6 @@ function toggleJobConfirm(accId, type) {
 
     const wasConfirmed = !!store[accId][confKey];
     if (wasConfirmed) {
-        // 解除鎖定：立刻解除手動鎖定並對齊目前進行中的倒數
         store[accId][confKey] = false;
         store[accId][manualKey] = false;
         const cat = type === 'soldier' ? 'soldiers' : 'tech';
@@ -363,11 +364,11 @@ function toggleJobConfirm(accId, type) {
         }
         if (typeof renderGrid === 'function') renderGrid();
         if (typeof updateTimeline === 'function') updateTimeline(true);
+        if (typeof renderBellUI === 'function') renderBellUI(false);
         saveState();
         return;
     }
 
-    // 準備按「✔ 已確認」前，檢查跨帳號同職位撞期（第一層防呆）
     const conflicts = findSameJobCrossAccountConflicts(accId, type, jDate);
     if (conflicts.length > 0) {
         openJobConflictModal({
@@ -380,6 +381,7 @@ function toggleJobConfirm(accId, type) {
                 autoResolveJobCooldownTodos(accId, type);
                 if (typeof renderGrid === 'function') renderGrid();
                 if (typeof updateTimeline === 'function') updateTimeline(true);
+                if (typeof renderBellUI === 'function') renderBellUI(false);
                 saveState();
             }
         });
@@ -390,6 +392,7 @@ function toggleJobConfirm(accId, type) {
     autoResolveJobCooldownTodos(accId, type);
     if (typeof renderGrid === 'function') renderGrid();
     if (typeof updateTimeline === 'function') updateTimeline(true);
+    if (typeof renderBellUI === 'function') renderBellUI(false);
     saveState();
 }
 
@@ -414,12 +417,12 @@ function handleConflictPillClick(accId, type) {
             autoResolveJobCooldownTodos(accId, type);
             if (typeof renderGrid === 'function') renderGrid();
             if (typeof updateTimeline === 'function') updateTimeline(true);
+            if (typeof renderBellUI === 'function') renderBellUI(false);
             saveState();
         }
     });
 }
 
-// 過期自動解鎖檢查（回傳是否有任何狀態被更新）
 function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
     const nowMs = now.getTime();
     let changed = false;
@@ -436,7 +439,6 @@ function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
             if (!jDate || isNaN(jDate.getTime())) return;
 
             const elapsedMs = nowMs - jDate.getTime();
-            // 若為已確認預約，保留 10 分鐘冷卻期，過了 10 分鐘立刻解鎖；若未確認，只要時間一過就立刻解鎖
             const isExpired = jConf ? (elapsedMs >= 10 * 60 * 1000) : (elapsedMs > 0);
 
             if (isExpired) {
@@ -499,7 +501,6 @@ function normalizeAllJobsConsistency() {
     unlockExpiredJobsIfNeeded(getAccurateNow());
 }
 
-// 圖 1 精簡佇列提示：直接顯示「#1 20:40完結 ｜ #2 21:26完結」
 function buildFrontQueueHintText(accId, type, jTime) {
     const hints = getActiveJobQueueHints(accId, type);
     if (hints.length === 0) {
@@ -513,7 +514,6 @@ function formatMonthDayOnly(dateObj) {
     return `${formatPad(dateObj.getMonth() + 1)}/${formatPad(dateObj.getDate())}`;
 }
 
-// 主畫面 3 欄底部的職位預約狀態卡片（等高對齊 + 已確認鎖定禁止下拉）
 function renderJobSummaryBox(accId) {
     const s = store[accId];
     const now = getAccurateNow();
@@ -558,7 +558,6 @@ function renderJobSummaryBox(accId) {
             }
         }
 
-        // 冷卻中顯示等高時段佔位膠囊，保持三欄卡片上下完全同高；已確認則禁用下拉選單
         const rightSlotHtml = inCooldown
             ? `<span class="job-front-slot-placeholder">🔒 ${jTime || '--:--'}</span>`
             : `<select class="job-front-select"
