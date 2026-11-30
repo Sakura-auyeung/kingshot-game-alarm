@@ -365,7 +365,6 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m) {
         const list = store[accId][category];
         const nowMs = getAccurateNow().getTime();
 
-        // 1. 優先找原本那格；2. 找不到則找第一個空閒（未在倒數）的列隊；3. 再不然抓第 1 格
         let target = (itemId !== null && itemId !== undefined && itemId !== '')
             ? list.find(it => String(it.id) === String(itemId))
             : null;
@@ -411,20 +410,60 @@ function submitTodoCustomRound(idx, notifId, accId, category, itemId) {
     startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m);
 }
 
+// 在待辦區切換下拉時段時，即時同步預覽到職位區（未鎖定狀態下）
+function onTodoJobSelectChange(accId, jType, timeStr) {
+    if (!store[accId]) return;
+    const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
+    const dateKey = jType === 'soldier' ? 'soldierJobDate' : 'techJobDate';
+    const confKey = jType === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const manualKey = jType === 'soldier' ? 'soldierJobManual' : 'techJobManual';
+
+    if (store[accId][confKey]) return;
+
+    if (!timeStr) {
+        store[accId][timeKey] = '';
+        store[accId][dateKey] = null;
+        store[accId][manualKey] = false;
+    } else {
+        const [h, m] = timeStr.split(':').map(Number);
+        const d = getAccurateNow();
+        d.setHours(h, m, 0, 0);
+        if (d.getTime() < getAccurateNow().getTime() - 10 * 60 * 1000) {
+            d.setDate(d.getDate() + 1);
+        }
+        store[accId][timeKey] = formatTimeHM(d);
+        store[accId][dateKey] = d;
+        store[accId][manualKey] = true;
+    }
+
+    if (typeof renderGrid === 'function') renderGrid();
+    if (typeof updateTimeline === 'function') updateTimeline(true);
+    if (typeof saveState === 'function') saveState();
+}
+
 function confirmJobFromTodo(notifId, accId, jType, timeStr) {
     if (!timeStr) {
         alert('請先選擇預約時段！');
         return;
     }
-    if (typeof setJobTime === 'function') {
-        setJobTime(accId, jType, timeStr, true);
-    }
-    const notifItem = notifHistory.find(n => n.id === notifId);
-    if (notifItem) notifItem.unread = false;
 
-    saveNotifHistory(false);
-    renderBellUI(true);
-    if (notifHistory.filter(n => n.unread).length === 0) stopRinging();
+    const markTodoComplete = () => {
+        const notifItem = notifHistory.find(n => n.id === notifId);
+        if (notifItem) notifItem.unread = false;
+
+        saveNotifHistory(false);
+        renderBellUI(true);
+        if (notifHistory.filter(n => n.unread).length === 0) stopRinging();
+    };
+
+    if (typeof setJobTime === 'function') {
+        // 先收起待辦選單，確保若有跨帳號撞期警示彈窗時不會被遮擋
+        const drop = document.getElementById('notifDropdown');
+        if (drop) drop.classList.remove('open');
+        setJobTime(accId, jType, timeStr, true, markTodoComplete);
+    } else {
+        markTodoComplete();
+    }
 }
 
 function submitTodoJobConfirm(idx, notifId, accId, jType) {
@@ -456,7 +495,6 @@ function renderBellUI(forceRebuild = false) {
 
     if (!listEl) return;
 
-    // 若使用者正在鈴鐺輸入框打字或選時段，非強制重繪時不覆蓋 DOM，避免輸入到一半被洗掉
     const activeEl = document.activeElement;
     if (!forceRebuild && activeEl && listEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT')) {
         return;
@@ -529,6 +567,7 @@ function renderBellUI(forceRebuild = false) {
             const cat = jType === 'soldier' ? 'soldiers' : 'tech';
             const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
 
+            const currentJobTime = store[accId] ? store[accId][timeKey] : '';
             let liveRecTime = '';
             if (typeof getLatestActiveCategoryEndDate === 'function' && typeof getRecommendedJobSlotFromDate === 'function') {
                 const latestEnd = getLatestActiveCategoryEndDate(accId, cat);
@@ -536,7 +575,7 @@ function renderBellUI(forceRebuild = false) {
                 if (latestSlot) liveRecTime = formatTimeHM(latestSlot);
             }
 
-            const selectedTime = liveRecTime || (store[accId] ? store[accId][timeKey] : '') || item.recommendedTime || '';
+            const selectedTime = currentJobTime || liveRecTime || item.recommendedTime || '';
             const optionsHtml = typeof generateJobOptions === 'function'
                 ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
                 : `<option value="">選擇時段</option>`;
@@ -544,7 +583,8 @@ function renderBellUI(forceRebuild = false) {
                 <div class="todo-renew-box" id="todo_box_${idx}">
                     <div class="todo-renew-row">
                         <span style="font-weight:700;">預約時段：</span>
-                        <select class="todo-time-select" id="todo_job_sel_${idx}">
+                        <select class="todo-time-select" id="todo_job_sel_${idx}"
+                            onchange="onTodoJobSelectChange('${accId}', '${jType}', this.value)">
                             ${optionsHtml}
                         </select>
                         <button class="btn-todo-confirm" onclick="submitTodoJobConfirm(${idx}, '${safeId}', '${accId}', '${jType}')">✔ 確認</button>
