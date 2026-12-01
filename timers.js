@@ -687,7 +687,6 @@ function switchMainTab(tabName, updateUrlHash = true) {
     const timerOnlyBtns = document.getElementById('timerOnlyBtns');
     const resOnlyBtns = document.getElementById('resOnlyBtns');
     const gcOnlyBtns = document.getElementById('giftcodeOnlyBtns');
-    const headerEl = document.querySelector('.header');
     const btn = document.getElementById('toggleBtn');
     const pageTitle = document.getElementById('pageMainTitle');
     const navItemAlarm = document.getElementById('navItemAlarm');
@@ -705,9 +704,6 @@ function switchMainTab(tabName, updateUrlHash = true) {
     }
     if (gcOnlyBtns) {
         gcOnlyBtns.style.display = (tabName === 'giftcode') ? 'inline-flex' : 'none';
-    }
-    if (headerEl) {
-        headerEl.classList.toggle('gc-header-compact', tabName === 'giftcode');
     }
     if (navItemAlarm) navItemAlarm.classList.toggle('active', isAlarmSection);
     if (navItemResources) navItemResources.classList.toggle('active', tabName === 'resources');
