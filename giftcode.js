@@ -53,7 +53,8 @@ function gcNormAvatar(url) {
     return String(url).split('?')[0].replace(/^https?:\/\//i, '').trim();
 }
 
-function gcFormatLevel(level, tgFallback) {
+function gcFormatLevel(level, tgFallback, tierLabel) {
+    if (tierLabel) return String(tierLabel);
     const lv = Number(level) || 0;
     if (lv > 30) {
         const diff = lv - 30;
@@ -160,33 +161,55 @@ function initGiftcodeSync() {
     }
 }
 
-// --- 解析兩邊資料 & 交叉比對人事變動 ---
+// --- 解析 k1177ks /api/intelligence 回傳（對齊 players[].alliance 與 alliances[].tag） ---
 function gcParseK1177Intelligence(rawJson) {
     if (!rawJson || typeof rawJson !== 'object') return [];
-    const list = Array.isArray(rawJson)
-        ? rawJson
-        : (rawJson.alliances || rawJson.data?.alliances || rawJson.data || []);
 
-    let terMembers = [];
-    if (Array.isArray(list)) {
-        const terAlliance = list.find(a => {
-            const tag = String(a?.abbr || a?.tag || a?.shortName || a?.alliance || '').toUpperCase();
-            const fullName = String(a?.name || '').toLowerCase();
-            return tag === 'TER' || fullName === 'edgerunners';
-        });
-        if (terAlliance) {
-            terMembers = terAlliance.members || terAlliance.players || terAlliance.roster || [];
-        }
+    const root = rawJson.data && typeof rawJson.data === 'object' && Array.isArray(rawJson.data.players)
+        ? rawJson.data
+        : rawJson;
+
+    if (Array.isArray(root.players) && root.players.length > 0) {
+        return root.players
+            .filter(p => {
+                const abbr = String(p?.alliance || p?.allianceAbbr || p?.tag || '').trim().toUpperCase();
+                return abbr === 'TER';
+            })
+            .map(m => ({
+                name: String(m.name || m.nickname || '').trim(),
+                power: Number(m.power || 0),
+                tg: m.tg || m.TG || null,
+                tc: m.tc || m.townCenter || m.level || null,
+                tier: m.tier || '',
+                levelLabel: m.tier || (m.tg ? `TG${m.tg}` : (m.tc ? gcFormatLevel(m.tc) : '')),
+                avatar: m.avatar || m.profilePhoto || m.avatarUrl || ''
+            }))
+            .filter(m => m.name);
     }
 
-    return (terMembers || []).map(m => ({
-        name: String(m.name || m.nickname || '').trim(),
-        power: Number(m.power || 0),
-        tg: m.tg || m.TG || null,
-        tc: m.tc || m.townCenter || m.level || null,
-        levelLabel: m.levelLabel || (m.tg ? `TG${m.tg}` : (m.tc ? gcFormatLevel(m.tc) : '')),
-        avatar: m.avatar || m.profilePhoto || m.avatarUrl || ''
-    })).filter(m => m.name);
+    const list = Array.isArray(root)
+        ? root
+        : (root.alliances || []);
+
+    if (Array.isArray(list)) {
+        const terAlliance = list.find(a => {
+            const tag = String(a?.tag || a?.abbr || a?.shortName || a?.alliance || '').trim().toUpperCase();
+            const fullName = String(a?.name || '').trim().toLowerCase();
+            return tag === 'TER' || fullName === 'edgerunners';
+        });
+        const terMembers = terAlliance?.members || terAlliance?.players || terAlliance?.roster || [];
+        return (terMembers || []).map(m => ({
+            name: String(m.name || m.nickname || '').trim(),
+            power: Number(m.power || 0),
+            tg: m.tg || m.TG || null,
+            tc: m.tc || m.townCenter || m.level || null,
+            tier: m.tier || '',
+            levelLabel: m.tier || (m.tg ? `TG${m.tg}` : (m.tc ? gcFormatLevel(m.tc) : '')),
+            avatar: m.avatar || m.profilePhoto || m.avatarUrl || ''
+        })).filter(m => m.name);
+    }
+
+    return [];
 }
 
 function gcBuildMergedViews() {
@@ -194,7 +217,6 @@ function gcBuildMergedViews() {
     const friendSet = new Set(gcState.friendIds || DEFAULT_MY_FRIEND_IDS);
     const selectedSet = new Set(gcState.selectedIds || []);
 
-    // 建立索引方便核對
     const byNormName = new Map();
     const byAvatar = new Map();
     accounts.forEach(acc => {
@@ -209,7 +231,6 @@ function gcBuildMergedViews() {
     const newcomers = [];
     const renamed = [];
 
-    // 建構 TER 戰力榜名單（以 k1177ks 為主體保持人數齊整；如未同步過則用 kingshot.net TER 名單）
     let terRanking = [];
     if (k1177List.length > 0) {
         terRanking = k1177List.map(k => {
@@ -223,10 +244,9 @@ function gcBuildMergedViews() {
                 matchType = 'avatar';
             }
             if (!matchedAcc) {
-                // 戰力極相近比對（誤差 2% 內且尚未被配對）
                 matchedAcc = accounts.find(a =>
                     !matchedPlayerIds.has(a.playerId) &&
-                    a.allianceAbbr === 'TER' &&
+                    String(a.allianceAbbr || '').toUpperCase() === 'TER' &&
                     k.power > 0 && a.power > 0 &&
                     Math.abs(a.power - k.power) / Math.max(a.power, k.power) < 0.02
                 );
@@ -249,7 +269,7 @@ function gcBuildMergedViews() {
                     name: k.name,
                     avatar: k.avatar || matchedAcc.avatar,
                     power: Math.max(k.power || 0, matchedAcc.power || 0),
-                    tgLabel: k.levelLabel || gcFormatLevel(matchedAcc.level, k.tg),
+                    tgLabel: k.levelLabel || gcFormatLevel(matchedAcc.level, k.tg, k.tier),
                     hasId: true
                 };
             } else {
@@ -282,17 +302,14 @@ function gcBuildMergedViews() {
 
     terRanking.sort((a, b) => b.power - a.power);
 
-    // kingshot.net 仍標記為 TER，但喺 k1177ks TER 名單消失嘅成員
     const leftTer = (k1177List.length > 0)
         ? accounts.filter(a => String(a.allianceAbbr || '').toUpperCase() === 'TER' && !matchedPlayerIds.has(a.playerId))
         : [];
 
-    // 1. My Friend（依設定順序排列）
     const friends = (gcState.friendIds || DEFAULT_MY_FRIEND_IDS)
         .map(id => accounts.find(a => a.playerId === id))
         .filter(Boolean);
 
-    // 2. 最底「非 TER」區（唔重複放 My Friend）
     const nonTerOthers = accounts
         .filter(a => !friendSet.has(a.playerId) && String(a.allianceAbbr || '').toUpperCase() !== 'TER')
         .sort((a, b) => Number(b.power || 0) - Number(a.power || 0));
@@ -300,7 +317,6 @@ function gcBuildMergedViews() {
     return { friends, terRanking, nonTerOthers, newcomers, renamed, leftTer, selectedSet };
 }
 
-// --- 渲染分頁畫面 ---
 function renderGiftcodeView() {
     initGiftcodeSync();
     const container = document.getElementById('giftcodeView');
@@ -310,7 +326,6 @@ function renderGiftcodeView() {
     const tmSyncReady = !!window.__KS_SYNC_TM_READY__;
     const tmRedeemReady = !!window.__KS_REDEEM_TM_READY__;
 
-    // 更新頂部最後同步時間標籤
     const syncBadge = document.getElementById('gcLastSyncBadge');
     if (syncBadge) {
         if (gcState.lastSyncAt) {
@@ -321,9 +336,11 @@ function renderGiftcodeView() {
         }
     }
 
-    // 計算有效已選人數（有 playerId）
     const allValidIds = new Set((gcState.accounts || []).map(a => a.playerId));
     const selectedCount = [...selectedSet].filter(id => allValidIds.has(id)).length;
+
+    const friendValidIds = friends.map(f => f.playerId).filter(Boolean);
+    const allFriendsSelected = friendValidIds.length > 0 && friendValidIds.every(id => selectedSet.has(id));
 
     const tmStatusHtml = (tmSyncReady && tmRedeemReady)
         ? `<div class="gc-tm-notice ready">
@@ -335,7 +352,6 @@ function renderGiftcodeView() {
                 <a href="https://kingshot.net/" target="_blank" style="color:#8F5400;text-decoration:underline;">開啟 kingshot.net</a>
            </div>`;
 
-    // 1. My Friend 卡片
     const friendsHtml = friends.map(acc => {
         const isSel = selectedSet.has(acc.playerId);
         const lvLabel = gcFormatLevel(acc.level);
@@ -359,7 +375,6 @@ function renderGiftcodeView() {
         `;
     }).join('');
 
-    // 2. TER 戰力榜（每 10 個拆成 1 欄橫向捲動）
     const chunks = [];
     for (let i = 0; i < terRanking.length; i += 10) {
         chunks.push(terRanking.slice(i, i + 10));
@@ -399,7 +414,6 @@ function renderGiftcodeView() {
             `;
         }).join('');
 
-    // 3. 人事變動提示
     let diffHtml = '';
     if (gcState.k1177Ter.length === 0) {
         diffHtml = `<div class="gc-empty-box">未同步 k1177ks 全盟名單，撳右上角「🔄 同步最新名單」就會自動核對新人、改名同退盟成員。</div>`;
@@ -472,7 +486,6 @@ function renderGiftcodeView() {
         diffHtml += `</div>`;
     }
 
-    // 4. 最底「非 TER」區
     const nonTerHtml = nonTerOthers.length === 0
         ? `<div class="gc-empty-box">目前除咗 My Friend 之外，未有其他非 TER 綁定成員</div>`
         : `<div class="gc-cards-grid">${nonTerOthers.map(acc => {
@@ -499,20 +512,22 @@ function renderGiftcodeView() {
 
     container.innerHTML = `
         <div class="gc-control-bar">
-            <div class="gc-select-tools">
-                <button type="button" class="gc-tool-btn ter" onclick="gcSelectGroup('ter')">✅ 全選 TER</button>
-                <button type="button" class="gc-tool-btn friend" onclick="gcSelectGroup('friends')">💖 全選 My Friend</button>
-                <button type="button" class="gc-tool-btn" onclick="gcSelectGroup('all')">🌟 全選全部</button>
-                <button type="button" class="gc-tool-btn" onclick="gcSelectGroup('none')">清除勾選</button>
-                <span class="gc-selected-counter">已選 ${selectedCount} 人</span>
-            </div>
+            <div class="gc-control-top-row">
+                <div class="gc-select-tools">
+                    <button type="button" class="gc-tool-btn ter" onclick="gcSelectGroup('ter')">✅ 全選 TER</button>
+                    <button type="button" class="gc-tool-btn friend" onclick="gcSelectGroup('friends')">💖 全選 My Friend</button>
+                    <button type="button" class="gc-tool-btn" onclick="gcSelectGroup('all')">🌟 全選全部</button>
+                    <button type="button" class="gc-tool-btn" onclick="gcSelectGroup('none')">清除勾選</button>
+                    <span class="gc-selected-counter">已選 ${selectedCount} 人</span>
+                </div>
 
-            <div class="gc-redeem-box">
-                <input type="text" class="gc-code-input" id="gcGiftCodeInput"
-                    placeholder="輸入禮包碼 (如 VIP777)"
-                    value="${gcEscapeHtml(gcState.lastGiftCode)}"
-                    oninput="gcUpdateGiftCodeInput(this.value)">
-                <button type="button" class="pill-btn gc-btn-redeem" onclick="gcStartRedeemFlow()">🎁 儲存並一鍵去兌換</button>
+                <div class="gc-redeem-box">
+                    <input type="text" class="gc-code-input" id="gcGiftCodeInput"
+                        placeholder="輸入禮包碼 (如 VIP777)"
+                        value="${gcEscapeHtml(gcState.lastGiftCode)}"
+                        oninput="gcUpdateGiftCodeInput(this.value)">
+                    <button type="button" class="pill-btn gc-btn-redeem" onclick="gcStartRedeemFlow()">🎁 儲存並一鍵去兌換</button>
+                </div>
             </div>
             ${tmStatusHtml}
         </div>
@@ -520,7 +535,13 @@ function renderGiftcodeView() {
         <div class="gc-section">
             <div class="gc-section-header">
                 <div class="gc-section-title">💖 My Friend</div>
-                <div class="gc-section-sub">固定置頂 ${friends.length} 位好友（與下方 TER 重疊者會自動同步勾選）</div>
+                <div class="gc-section-right-tools">
+                    <span class="gc-section-sub">固定置頂 ${friends.length} 位好友（與下方 TER 重疊者會自動同步勾選）</span>
+                    <label class="gc-header-tick ${allFriendsSelected ? 'checked' : ''}" onclick="gcToggleAllFriends()">
+                        <span class="gc-header-tick-box">${allFriendsSelected ? '✓' : ''}</span>
+                        <span>全選好友</span>
+                    </label>
+                </div>
             </div>
             <div class="gc-cards-grid">${friendsHtml}</div>
         </div>
@@ -557,6 +578,25 @@ function gcToggleSelect(playerId) {
     const set = new Set(gcState.selectedIds || []);
     if (set.has(playerId)) set.delete(playerId);
     else set.add(playerId);
+    gcState.selectedIds = [...set];
+    gcSaveState();
+    renderGiftcodeView();
+}
+
+function gcToggleAllFriends() {
+    const friends = (gcState.friendIds || DEFAULT_MY_FRIEND_IDS)
+        .map(id => (gcState.accounts || []).find(a => a.playerId === id))
+        .filter(Boolean);
+    const friendIds = friends.map(f => f.playerId).filter(Boolean);
+    if (friendIds.length === 0) return;
+
+    const set = new Set(gcState.selectedIds || []);
+    const allSelected = friendIds.every(id => set.has(id));
+    if (allSelected) {
+        friendIds.forEach(id => set.delete(id));
+    } else {
+        friendIds.forEach(id => set.add(id));
+    }
     gcState.selectedIds = [...set];
     gcSaveState();
     renderGiftcodeView();
@@ -690,7 +730,6 @@ function gcStartRedeemFlow() {
     const accountsMap = new Map((gcState.accounts || []).map(a => [a.playerId, a]));
     const selectedSet = new Set(gcState.selectedIds || []);
 
-    // 按「My Friend -> TER -> 非TER」順序並自動去重
     const queue = [];
     const seen = new Set();
     const pushIfSelected = (pid) => {
@@ -698,7 +737,12 @@ function gcStartRedeemFlow() {
         const acc = accountsMap.get(pid);
         if (!acc) return;
         seen.add(pid);
-        queue.push({ playerId: acc.playerId, name: acc.name, alliance: acc.allianceAbbr || '' });
+        queue.push({
+            playerId: acc.playerId,
+            name: acc.name,
+            kingdom: Number(acc.kingdom || 1177),
+            alliance: acc.allianceAbbr || ''
+        });
     };
 
     (gcState.friendIds || DEFAULT_MY_FRIEND_IDS).forEach(pushIfSelected);
@@ -712,7 +756,6 @@ function gcStartRedeemFlow() {
     gcState.lastGiftCode = giftCode;
     gcSaveState();
 
-    // 交畀 Tampermonkey 寫入跨網域暫存，再由網頁開新分頁去官方網
     window.dispatchEvent(new CustomEvent('ks-prepare-redeem', {
         detail: {
             giftCode,
