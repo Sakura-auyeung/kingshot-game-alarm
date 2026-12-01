@@ -406,7 +406,7 @@ function renderGiftcodeView() {
     }
 
     const rankingHtml = chunks.length === 0
-        ? `<div class="gc-empty-box">未有 TER 戰力榜資料，請點擊右上角「🔄 同步」</div>`
+        ? `<div class="gc-empty-box">未有 TER 戰力榜資料，請點擊右上角「同步」</div>`
         : chunks.map((col, colIdx) => {
             const startRank = colIdx * 10 + 1;
             const endRank = startRank + col.length - 1;
@@ -441,7 +441,7 @@ function renderGiftcodeView() {
 
     let diffHtml = '';
     if (gcState.k1177Ter.length === 0) {
-        diffHtml = `<div class="gc-empty-box">未同步 k1177ks 全盟名單，撳右上角「🔄 同步」就會自動核對新人、改名同退盟成員。</div>`;
+        diffHtml = `<div class="gc-empty-box">未同步 k1177ks 全盟名單，撳右上角「同步」就會自動核對新人、改名同退盟成員。</div>`;
     } else if (newcomers.length === 0 && renamed.length === 0 && leftTer.length === 0) {
         diffHtml = `<div class="gc-diff-ok">✅ TER 名單同 kingshot.net 完全同步（共 ${terRanking.length} 人），目前冇待抓 ID 新人或退盟成員！</div>`;
     } else {
@@ -669,7 +669,7 @@ function gcRequestSync() {
     isGcSyncing = true;
     if (btn) {
         btn.classList.add('loading');
-        btn.innerText = '⏳ 同步中';
+        btn.innerText = '同步中';
     }
 
     const pwd = typeof KVK_SITE_PASSWORD !== 'undefined' ? KVK_SITE_PASSWORD : '';
@@ -683,7 +683,7 @@ window.addEventListener('ks-sync-result', (e) => {
     const btn = document.getElementById('gcSyncBtn');
     if (btn) {
         btn.classList.remove('loading');
-        btn.innerText = '🔄 同步';
+        btn.innerText = '同步';
     }
 
     const res = e.detail || {};
