@@ -720,7 +720,7 @@ function switchMainTab(tabName, updateUrlHash = true) {
         if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
         if (typeof renderMobilizationSection === 'function') renderMobilizationSection();
     } else if (tabName === 'giftcode') {
-        if (gcView) gcView.style.display = 'block';
+        if (gcView) gcView.style.display = 'flex';
         if (pageTitle) pageTitle.innerText = '禮包碼 & 聯盟名單';
         if (typeof renderGiftcodeView === 'function') renderGiftcodeView();
     } else {
