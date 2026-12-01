@@ -35,16 +35,16 @@
     padding-bottom: 36px;
     display: flex;
     flex-direction: column;
-    gap: 32px;
+    gap: 30px;
 }
 
 /* 頂部控制列（獨立於 .header，避免重疊裁切） */
 .gc-control-bar {
     background: #FFFDF8;
-    border: 2.5px solid #EAD5BA;
+    border: 2px solid #EAD5BA;
     border-radius: 22px;
     padding: 14px 18px;
-    box-shadow: 0 5px 0 #E3CCB0, 0 8px 18px rgba(92, 61, 46, 0.08);
+    box-shadow: 0 4px 14px rgba(92, 61, 46, 0.06);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -74,7 +74,6 @@
     font-size: 12.5px;
     font-weight: 700;
     cursor: pointer;
-    box-shadow: 0 2px 0 #D7BE9E;
     transition: transform 0.12s, background 0.12s;
 }
 .gc-tool-btn:hover {
@@ -84,13 +83,11 @@
 .gc-tool-btn.ter {
     background: #FFEAA8;
     border-color: #E5BE4B;
-    box-shadow: 0 2px 0 #D8AE3A;
     color: #7D4600;
 }
 .gc-tool-btn.friend {
     background: #FFE1EA;
     border-color: #F29AB5;
-    box-shadow: 0 2px 0 #DF7E9B;
     color: #A6264D;
 }
 
@@ -134,7 +131,7 @@
     background: linear-gradient(135deg, #FF7EA5 0%, #EB5A87 100%);
     padding: 8px 16px;
     font-size: 13.5px;
-    box-shadow: 0 3px 0 #C6406A;
+    box-shadow: 0 3px 10px rgba(235, 90, 135, 0.25);
 }
 
 .gc-tm-notice {
@@ -158,13 +155,13 @@
     border-color: #8FD6A5;
 }
 
-/* 區塊容器（拉開外框間距並加入底部陰影） */
+/* 區塊容器（無實色框底，柔和陰影與充足間距） */
 .gc-section {
     background: #FFFDF8;
-    border: 2.5px solid #EAD5BA;
+    border: 2px solid #EAD5BA;
     border-radius: 24px;
     padding: 18px 20px 22px 20px;
-    box-shadow: 0 5px 0 #E3CCB0, 0 8px 18px rgba(92, 61, 46, 0.08);
+    box-shadow: 0 4px 14px rgba(92, 61, 46, 0.06);
     position: relative;
 }
 
@@ -210,7 +207,6 @@
     border-radius: 999px;
     background: #F6ECE0;
     border: 1.5px solid #D7BE9E;
-    box-shadow: 0 2px 0 #D7BE9E;
     font-size: 12.5px;
     font-weight: 800;
     color: var(--cocoa);
@@ -225,7 +221,6 @@
 .gc-header-tick.checked {
     background: #FFE3EC;
     border-color: #EB5A87;
-    box-shadow: 0 2px 0 #D4527B;
     color: #A6264D;
 }
 
@@ -247,7 +242,7 @@
     border-color: #EB5A87;
 }
 
-/* My Friend 與 非 TER：4 格 1 行卡片 */
+/* My Friend 與 非 TER：4 格 1 行卡片（乾淨無框底） */
 .gc-cards-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -264,19 +259,18 @@
     gap: 11px;
     cursor: pointer;
     position: relative;
-    box-shadow: 0 3px 0 #E6D3BC;
     transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s, background 0.12s;
     user-select: none;
 }
 .gc-card:hover {
     transform: translateY(-2px);
     border-color: #D7BA97;
-    box-shadow: 0 5px 0 #D7BA97;
+    box-shadow: 0 4px 10px rgba(92, 61, 46, 0.08);
 }
 .gc-card.selected {
     background: #FFF5F8;
     border-color: #FF7EA5;
-    box-shadow: 0 3px 0 #E87D9E, 0 0 0 2px rgba(255, 126, 165, 0.2);
+    box-shadow: 0 0 0 2px rgba(255, 126, 165, 0.22);
 }
 
 .gc-avatar-box {
@@ -287,7 +281,7 @@
     overflow: hidden;
     background: linear-gradient(135deg, #F4E6D4, #E9D2B8);
     border: 2px solid #FFFFFF;
-    box-shadow: 0 2px 5px rgba(92, 61, 46, 0.16);
+    box-shadow: 0 2px 5px rgba(92, 61, 46, 0.14);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -399,7 +393,7 @@
 }
 
 /* ==========================================
-   TER 戰力榜（10 個 1 欄，再窄些、顏色拉開對比、遊戲感底影）
+   TER 戰力榜（10 個 1 欄，窄欄 + 柔和遊戲感底影）
    ========================================== */
 .gc-rank-scroller {
     display: flex;
@@ -431,7 +425,6 @@
     border: 2px solid #D4BC9D;
     border-radius: 18px;
     padding: 10px;
-    box-shadow: inset 0 2px 5px rgba(92, 61, 46, 0.08), 0 4px 0 #CCB292;
     scroll-snap-align: start;
 }
 
@@ -453,39 +446,39 @@
     border-radius: 13px;
     background: #FFFDF9;
     border: 1.5px solid #E5D2B8;
-    box-shadow: 0 3px 0 #D8C2A5, 0 3px 6px rgba(92, 61, 46, 0.1);
+    box-shadow: 0 3px 8px rgba(92, 61, 46, 0.12);
     cursor: pointer;
     user-select: none;
     transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
 }
 .gc-rank-row:hover {
     transform: translateY(-1px);
-    box-shadow: 0 4px 0 #CFAF8B, 0 5px 10px rgba(92, 61, 46, 0.14);
+    box-shadow: 0 5px 12px rgba(92, 61, 46, 0.16);
 }
 .gc-rank-row.selected {
     border-color: #EB5A87;
-    box-shadow: 0 3px 0 #D8688B, 0 0 0 2px rgba(235, 90, 135, 0.25);
+    box-shadow: 0 3px 10px rgba(235, 90, 135, 0.22), 0 0 0 2px rgba(235, 90, 135, 0.22);
 }
 .gc-rank-row.no-id {
     opacity: 0.78;
     cursor: default;
 }
 
-/* 前三名專屬配色（金 / 藍 / 銅 + 遊戲立體底影） */
+/* 前三名專屬配色（金 / 藍 / 銅 + 柔和遊戲陰影） */
 .gc-rank-row.rank-1 {
     background: linear-gradient(180deg, #FFE26E 0%, #F4C430 100%);
     border-color: #D9A414;
-    box-shadow: 0 3px 0 #B98706, 0 4px 8px rgba(155, 110, 0, 0.22);
+    box-shadow: 0 4px 10px rgba(155, 110, 0, 0.24);
 }
 .gc-rank-row.rank-2 {
     background: linear-gradient(180deg, #B8E0FF 0%, #7BC0F5 100%);
     border-color: #4E9AD6;
-    box-shadow: 0 3px 0 #3779AE, 0 4px 8px rgba(45, 110, 165, 0.2);
+    box-shadow: 0 4px 10px rgba(45, 110, 165, 0.22);
 }
 .gc-rank-row.rank-3 {
     background: linear-gradient(180deg, #F4C49E 0%, #DF9B6C 100%);
     border-color: #BC7547;
-    box-shadow: 0 3px 0 #99582E, 0 4px 8px rgba(145, 82, 42, 0.2);
+    box-shadow: 0 4px 10px rgba(145, 82, 42, 0.22);
 }
 
 .gc-row-check {
@@ -547,7 +540,7 @@
     overflow: hidden;
     background: linear-gradient(135deg, #F4E6D4, #E9D2B8);
     border: 2px solid #FFFFFF;
-    box-shadow: 0 2px 4px rgba(92, 61, 46, 0.18);
+    box-shadow: 0 2px 4px rgba(92, 61, 46, 0.16);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -618,7 +611,6 @@
     padding: 12px 14px;
     border: 2px solid #E6D3BC;
     background: #FFFDF9;
-    box-shadow: 0 3px 0 #E6D3BC;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -626,17 +618,14 @@
 .gc-diff-box.newcomer {
     background: #FFFDF0;
     border-color: #E5BE4B;
-    box-shadow: 0 3px 0 #DFB642;
 }
 .gc-diff-box.renamed {
     background: #F0F8FF;
     border-color: #96D2F5;
-    box-shadow: 0 3px 0 #82C2E8;
 }
 .gc-diff-box.left {
     background: #FFF5F5;
     border-color: #F5B7B1;
-    box-shadow: 0 3px 0 #E6A39C;
 }
 
 .gc-diff-box-title {
