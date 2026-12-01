@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="./base.css?v=4">
     <link rel="stylesheet" href="./timers.css?v=4">
     <link rel="stylesheet" href="./resources.css?v=4">
-    <link rel="stylesheet" href="./giftcode.css?v=1">
+    <link rel="stylesheet" href="./giftcode.css?v=2">
 </head>
 <body>
 
@@ -66,8 +66,19 @@
 
             <!-- 禮包碼與名單頁面專屬按鈕區 -->
             <div class="giftcode-only-btns" id="giftcodeOnlyBtns" style="display:none;">
-                <span class="gc-sync-time-pill" id="gcLastSyncBadge">尚未同步名單</span>
-                <button class="pill-btn gc-btn-sync" id="gcSyncBtn" onclick="gcRequestSync()">🔄 同步最新名單</button>
+                <button type="button" class="gc-hdr-btn all" onclick="gcSelectGroup('all')">全選全部</button>
+                <button type="button" class="gc-hdr-btn cancel" onclick="gcSelectGroup('none')">取消</button>
+                <span class="gc-selected-counter" id="gcHeaderSelectedCount">已選 0 人</span>
+
+                <div class="gc-hdr-redeem-group">
+                    <input type="text" class="gc-code-input" id="gcGiftCodeInput" placeholder="輸入禮包碼" oninput="gcUpdateGiftCodeInput(this.value)">
+                    <button type="button" class="pill-btn gc-btn-redeem" onclick="gcStartRedeemFlow()">🎁 兌換</button>
+                </div>
+
+                <div class="gc-hdr-sync-group">
+                    <span class="gc-sync-time-pill" id="gcLastSyncBadge">尚未同步</span>
+                    <button type="button" class="pill-btn gc-btn-sync" id="gcSyncBtn" onclick="gcRequestSync()">🔄 同步</button>
+                </div>
             </div>
 
             <!-- 全局保留：鈴鐺待辦清單 -->
@@ -181,7 +192,7 @@
     <script src="./notifications.js?v=6"></script>
     <script src="./jobs.js?v=6"></script>
     <script src="./resources.js?v=6"></script>
-    <script src="./giftcode.js?v=1"></script>
-    <script src="./timers.js?v=6"></script>
+    <script src="./giftcode.js?v=2"></script>
+    <script src="./timers.js?v=7"></script>
 </body>
 </html>
