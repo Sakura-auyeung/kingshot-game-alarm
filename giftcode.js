@@ -5,7 +5,6 @@
 const GC_STORAGE_KEY = 'kingshot_giftcode_state_v1';
 const GC_DB_PATH = 'giftcode_v1';
 
-// 固定 8 位 My Friend 名單（含 3 位 TER 與 5 位非 TER）
 const DEFAULT_MY_FRIEND_IDS = [
     '169845860', // Zoey (TER)
     '191597938', // P~Pump (AFK)
@@ -17,7 +16,6 @@ const DEFAULT_MY_FRIEND_IDS = [
     '172640795'  // Kuttiᴮᴵᴳ (BIG)
 ];
 
-// 預設骨架資料（未曾同步前先顯示 8 位好友，一按同步即時更新全盟）
 const INITIAL_FRIEND_PROFILES = [
     { playerId: '169845860', name: 'Zoey', kingdom: 1177, allianceAbbr: 'TER', level: 70, power: 447651520, isPrimary: true, avatar: 'https://got-global-avatar.akamaized.net/avatar/2026/11/07/v9JxWg_1794050377.png' },
     { playerId: '191597938', name: 'P~Pump', kingdom: 1177, allianceAbbr: 'AFK', level: 40, power: 53828567, isPrimary: false, avatar: 'https://got-global-avatar.akamaized.net/avatar/2026/06/26/62q4Jz_1782500312.png' },
@@ -76,12 +74,22 @@ function gcFormatFullPower(num) {
     return n.toLocaleString('en-US');
 }
 
+function gcFormatCompactTime(ts) {
+    const dt = new Date(ts);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(dt.getMonth() + 1)}/${p(dt.getDate())} ${p(dt.getHours())}:${p(dt.getMinutes())}`;
+}
+
 function gcEscapeHtml(str) {
     return String(str || '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+}
+
+function gcEscapeJsAttr(str) {
+    return gcEscapeHtml(str).replace(/'/g, '&#39;');
 }
 
 function gcRenderAvatarHtml(avatarUrl, name, boxClass = 'gc-avatar-box') {
@@ -153,7 +161,7 @@ function initGiftcodeSync() {
             if (val && typeof val === 'object') {
                 gcApplyData(val);
                 try { localStorage.setItem(GC_STORAGE_KEY, JSON.stringify(val)); } catch (e) {}
-                if (document.getElementById('giftcodeView')?.style.display === 'block') {
+                if (document.getElementById('giftcodeView')?.style.display === 'flex') {
                     renderGiftcodeView();
                 }
             }
@@ -161,7 +169,7 @@ function initGiftcodeSync() {
     }
 }
 
-// --- 解析 k1177ks /api/intelligence 回傳（對齊 players[].alliance 與 alliances[].tag） ---
+// --- 解析 k1177ks /api/intelligence 回傳 ---
 function gcParseK1177Intelligence(rawJson) {
     if (!rawJson || typeof rawJson !== 'object') return [];
 
@@ -187,10 +195,7 @@ function gcParseK1177Intelligence(rawJson) {
             .filter(m => m.name);
     }
 
-    const list = Array.isArray(root)
-        ? root
-        : (root.alliances || []);
-
+    const list = Array.isArray(root) ? root : (root.alliances || []);
     if (Array.isArray(list)) {
         const terAlliance = list.find(a => {
             const tag = String(a?.tag || a?.abbr || a?.shortName || a?.alliance || '').trim().toUpperCase();
@@ -317,6 +322,16 @@ function gcBuildMergedViews() {
     return { friends, terRanking, nonTerOthers, newcomers, renamed, leftTer, selectedSet };
 }
 
+function gcRenderHeaderTick(labelText, isChecked, groupName) {
+    return `
+        <label class="gc-header-tick ${isChecked ? 'checked' : ''}" onclick="gcToggleGroupTick('${groupName}')">
+            <span class="gc-header-tick-box">${isChecked ? '✓' : ''}</span>
+            <span>${labelText}</span>
+        </label>
+    `;
+}
+
+// --- 渲染分頁與同步頂部列 ---
 function renderGiftcodeView() {
     initGiftcodeSync();
     const container = document.getElementById('giftcodeView');
@@ -326,27 +341,37 @@ function renderGiftcodeView() {
     const tmSyncReady = !!window.__KS_SYNC_TM_READY__;
     const tmRedeemReady = !!window.__KS_REDEEM_TM_READY__;
 
+    // 更新頂部整合列元素
     const syncBadge = document.getElementById('gcLastSyncBadge');
     if (syncBadge) {
-        if (gcState.lastSyncAt) {
-            const dt = new Date(gcState.lastSyncAt);
-            syncBadge.innerText = `同步：${formatFullDateTime(dt)}`;
-        } else {
-            syncBadge.innerText = '尚未完整同步';
-        }
+        syncBadge.innerText = gcState.lastSyncAt ? gcFormatCompactTime(gcState.lastSyncAt) : '尚未同步';
     }
 
     const allValidIds = new Set((gcState.accounts || []).map(a => a.playerId));
     const selectedCount = [...selectedSet].filter(id => allValidIds.has(id)).length;
+    const countEl = document.getElementById('gcHeaderSelectedCount');
+    if (countEl) {
+        countEl.innerText = `已選 ${selectedCount} 人`;
+    }
 
+    const codeInputEl = document.getElementById('gcGiftCodeInput');
+    if (codeInputEl && document.activeElement !== codeInputEl && codeInputEl.value !== (gcState.lastGiftCode || '')) {
+        codeInputEl.value = gcState.lastGiftCode || '';
+    }
+
+    // 計算各組全選狀態
     const friendValidIds = friends.map(f => f.playerId).filter(Boolean);
     const allFriendsSelected = friendValidIds.length > 0 && friendValidIds.every(id => selectedSet.has(id));
 
+    const terValidIds = terRanking.filter(m => m.hasId && m.playerId).map(m => m.playerId);
+    const allTerSelected = terValidIds.length > 0 && terValidIds.every(id => selectedSet.has(id));
+
+    const nonTerValidIds = nonTerOthers.map(a => a.playerId).filter(Boolean);
+    const allNonTerSelected = nonTerValidIds.length > 0 && nonTerValidIds.every(id => selectedSet.has(id));
+
+    // 只喺未偵測到完整腳本時先顯示提醒
     const tmStatusHtml = (tmSyncReady && tmRedeemReady)
-        ? `<div class="gc-tm-notice ready">
-                <span>🟢 Tampermonkey 同步＋兌換腳本已就緒</span>
-                <span>兩端名單重疊者會自動同步勾選，唔會重複兌換</span>
-           </div>`
+        ? ''
         : `<div class="gc-tm-notice">
                 <span>⚠️ 未偵測到完整 Tampermonkey 腳本（同步：${tmSyncReady ? '✅' : '❌'} ｜ 兌換：${tmRedeemReady ? '✅' : '❌'}）— 請先喺 Tampermonkey 安裝並啟用兩隻腳本</span>
                 <a href="https://kingshot.net/" target="_blank" style="color:#8F5400;text-decoration:underline;">開啟 kingshot.net</a>
@@ -381,7 +406,7 @@ function renderGiftcodeView() {
     }
 
     const rankingHtml = chunks.length === 0
-        ? `<div class="gc-empty-box">未有 TER 戰力榜資料，請點擊右上角「🔄 同步最新名單」</div>`
+        ? `<div class="gc-empty-box">未有 TER 戰力榜資料，請點擊右上角「🔄 同步」</div>`
         : chunks.map((col, colIdx) => {
             const startRank = colIdx * 10 + 1;
             const endRank = startRank + col.length - 1;
@@ -416,7 +441,7 @@ function renderGiftcodeView() {
 
     let diffHtml = '';
     if (gcState.k1177Ter.length === 0) {
-        diffHtml = `<div class="gc-empty-box">未同步 k1177ks 全盟名單，撳右上角「🔄 同步最新名單」就會自動核對新人、改名同退盟成員。</div>`;
+        diffHtml = `<div class="gc-empty-box">未同步 k1177ks 全盟名單，撳右上角「🔄 同步」就會自動核對新人、改名同退盟成員。</div>`;
     } else if (newcomers.length === 0 && renamed.length === 0 && leftTer.length === 0) {
         diffHtml = `<div class="gc-diff-ok">✅ TER 名單同 kingshot.net 完全同步（共 ${terRanking.length} 人），目前冇待抓 ID 新人或退盟成員！</div>`;
     } else {
@@ -436,7 +461,7 @@ function renderGiftcodeView() {
                                 <div>${gcEscapeHtml(n.name)} <span style="color:#9C5A00;">${gcEscapeHtml(n.levelLabel)}</span></div>
                                 <div style="color:var(--cocoa-light);">戰力：${gcFormatFullPower(n.power)}</div>
                             </div>
-                            <button type="button" class="gc-btn-copy-mini" onclick="gcCopyText('${escapeAttr(n.name)}', this)">複製名</button>
+                            <button type="button" class="gc-btn-copy-mini" onclick="gcCopyText('${gcEscapeJsAttr(n.name)}', this)">複製名</button>
                         </div>
                     `).join('')}
                 </div>
@@ -511,36 +536,14 @@ function renderGiftcodeView() {
         }).join('')}</div>`;
 
     container.innerHTML = `
-        <div class="gc-control-bar">
-            <div class="gc-control-top-row">
-                <div class="gc-select-tools">
-                    <button type="button" class="gc-tool-btn ter" onclick="gcSelectGroup('ter')">✅ 全選 TER</button>
-                    <button type="button" class="gc-tool-btn friend" onclick="gcSelectGroup('friends')">💖 全選 My Friend</button>
-                    <button type="button" class="gc-tool-btn" onclick="gcSelectGroup('all')">🌟 全選全部</button>
-                    <button type="button" class="gc-tool-btn" onclick="gcSelectGroup('none')">清除勾選</button>
-                    <span class="gc-selected-counter">已選 ${selectedCount} 人</span>
-                </div>
-
-                <div class="gc-redeem-box">
-                    <input type="text" class="gc-code-input" id="gcGiftCodeInput"
-                        placeholder="輸入禮包碼 (如 VIP777)"
-                        value="${gcEscapeHtml(gcState.lastGiftCode)}"
-                        oninput="gcUpdateGiftCodeInput(this.value)">
-                    <button type="button" class="pill-btn gc-btn-redeem" onclick="gcStartRedeemFlow()">🎁 儲存並一鍵去兌換</button>
-                </div>
-            </div>
-            ${tmStatusHtml}
-        </div>
+        ${tmStatusHtml}
 
         <div class="gc-section">
             <div class="gc-section-header">
                 <div class="gc-section-title">💖 My Friend</div>
                 <div class="gc-section-right-tools">
                     <span class="gc-section-sub">固定置頂 ${friends.length} 位好友（與下方 TER 重疊者會自動同步勾選）</span>
-                    <label class="gc-header-tick ${allFriendsSelected ? 'checked' : ''}" onclick="gcToggleAllFriends()">
-                        <span class="gc-header-tick-box">${allFriendsSelected ? '✓' : ''}</span>
-                        <span>全選好友</span>
-                    </label>
+                    ${gcRenderHeaderTick('全選', allFriendsSelected, 'friends')}
                 </div>
             </div>
             <div class="gc-cards-grid">${friendsHtml}</div>
@@ -549,7 +552,10 @@ function renderGiftcodeView() {
         <div class="gc-section">
             <div class="gc-section-header">
                 <div class="gc-section-title">⚔️ TER 戰力榜</div>
-                <div class="gc-section-sub">共 ${terRanking.length} 人 · 每 10 個 1 欄（向左右滑動瀏覽）</div>
+                <div class="gc-section-right-tools">
+                    <span class="gc-section-sub">共 ${terRanking.length} 人 · 每 10 個 1 欄（向左右滑動瀏覽）</span>
+                    ${terValidIds.length > 0 ? gcRenderHeaderTick('全選', allTerSelected, 'ter') : ''}
+                </div>
             </div>
             <div class="gc-rank-scroller">${rankingHtml}</div>
         </div>
@@ -565,7 +571,10 @@ function renderGiftcodeView() {
         <div class="gc-section">
             <div class="gc-section-header">
                 <div class="gc-section-title">📦 非 TER 成員</div>
-                <div class="gc-section-sub">其他已綁定／已離開 TER 成員（共 ${nonTerOthers.length} 人）</div>
+                <div class="gc-section-right-tools">
+                    <span class="gc-section-sub">其他已綁定／已離開 TER 成員（共 ${nonTerOthers.length} 人）</span>
+                    ${nonTerValidIds.length > 0 ? gcRenderHeaderTick('全選', allNonTerSelected, 'nonTer') : ''}
+                </div>
             </div>
             ${nonTerHtml}
         </div>
@@ -583,19 +592,24 @@ function gcToggleSelect(playerId) {
     renderGiftcodeView();
 }
 
-function gcToggleAllFriends() {
-    const friends = (gcState.friendIds || DEFAULT_MY_FRIEND_IDS)
-        .map(id => (gcState.accounts || []).find(a => a.playerId === id))
-        .filter(Boolean);
-    const friendIds = friends.map(f => f.playerId).filter(Boolean);
-    if (friendIds.length === 0) return;
+function gcToggleGroupTick(groupName) {
+    const { friends, terRanking, nonTerOthers } = gcBuildMergedViews();
+    let targetIds = [];
+    if (groupName === 'friends') {
+        targetIds = friends.map(f => f.playerId).filter(Boolean);
+    } else if (groupName === 'ter') {
+        targetIds = terRanking.filter(m => m.hasId && m.playerId).map(m => m.playerId);
+    } else if (groupName === 'nonTer') {
+        targetIds = nonTerOthers.map(a => a.playerId).filter(Boolean);
+    }
+    if (targetIds.length === 0) return;
 
     const set = new Set(gcState.selectedIds || []);
-    const allSelected = friendIds.every(id => set.has(id));
+    const allSelected = targetIds.every(id => set.has(id));
     if (allSelected) {
-        friendIds.forEach(id => set.delete(id));
+        targetIds.forEach(id => set.delete(id));
     } else {
-        friendIds.forEach(id => set.add(id));
+        targetIds.forEach(id => set.add(id));
     }
     gcState.selectedIds = [...set];
     gcSaveState();
@@ -655,7 +669,7 @@ function gcRequestSync() {
     isGcSyncing = true;
     if (btn) {
         btn.classList.add('loading');
-        btn.innerText = '⏳ 同步中...';
+        btn.innerText = '⏳ 同步中';
     }
 
     const pwd = typeof KVK_SITE_PASSWORD !== 'undefined' ? KVK_SITE_PASSWORD : '';
@@ -669,7 +683,7 @@ window.addEventListener('ks-sync-result', (e) => {
     const btn = document.getElementById('gcSyncBtn');
     if (btn) {
         btn.classList.remove('loading');
-        btn.innerText = '🔄 同步最新名單';
+        btn.innerText = '🔄 同步';
     }
 
     const res = e.detail || {};
@@ -770,7 +784,7 @@ function gcStartRedeemFlow() {
 }
 
 window.addEventListener('ks-tm-ready', () => {
-    if (document.getElementById('giftcodeView')?.style.display === 'block') {
+    if (document.getElementById('giftcodeView')?.style.display === 'flex') {
         renderGiftcodeView();
     }
 });
