@@ -1,23 +1,69 @@
 /* ==========================================
-   GIFTCODE.CSS：頂部整合控制列、My Friend、TER 橫向戰力榜與人事變動
+   GIFTCODE.CSS：單行緊湊頂部列、藥丸拼接按鈕、My Friend、TER 橫向戰力榜
    ========================================== */
 
-/* 頂部整合列（#giftcodeOnlyBtns） */
+/* 禮包碼分頁專用：整體頂部列縮細並保持同一行 */
+.header.gc-header-compact {
+    padding: 8px 16px;
+    gap: 10px;
+    flex-wrap: nowrap;
+}
+
+.header.gc-header-compact .title-group {
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+}
+
+.header.gc-header-compact .header-mascot-img {
+    width: 28px;
+    height: 28px;
+}
+
+.header.gc-header-compact #pageMainTitle {
+    font-size: 20px;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+
+.header.gc-header-compact .sync-badge,
+.header.gc-header-compact .notif-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+    white-space: nowrap;
+}
+
+.header.gc-header-compact .header-btns {
+    gap: 6px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+}
+
+.header.gc-header-compact .btn-bell,
+.header.gc-header-compact .btn-nav-circle {
+    width: 32px;
+    height: 32px;
+    font-size: 15px;
+}
+
 .giftcode-only-btns {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
+    gap: 5px;
+    flex-wrap: nowrap;
 }
 
 .gc-hdr-btn {
-    height: 34px;
-    padding: 0 12px;
+    height: 28px;
+    padding: 0 10px;
     border-radius: 999px;
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-weight: 800;
     cursor: pointer;
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     transition: transform 0.12s, filter 0.12s;
 }
 .gc-hdr-btn:hover {
@@ -25,8 +71,8 @@
     filter: brightness(0.97);
 }
 .gc-hdr-btn.all {
-    background: #FFF3D1;
-    border: 1.5px solid #E5BF55;
+    background: #FFF2CC;
+    border: 1.5px solid #E2BA50;
     color: #7D4C00;
 }
 .gc-hdr-btn.cancel {
@@ -36,10 +82,10 @@
 }
 
 .gc-selected-counter {
-    height: 34px;
-    padding: 0 12px;
+    height: 28px;
+    padding: 0 10px;
     border-radius: 999px;
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-weight: 800;
     background: #E5F4FF;
     color: #0B6AA8;
@@ -49,75 +95,102 @@
     white-space: nowrap;
 }
 
-/* 禮包碼輸入 + 兌換組合 */
-.gc-hdr-redeem-group {
+/* 藥丸拼接造型：外層無框線、左半圓右平、右半平左半圓 */
+.gc-hdr-redeem-group,
+.gc-hdr-sync-group {
     display: inline-flex;
-    align-items: center;
-    height: 34px;
-    border-radius: 999px;
-    border: 1.5px solid #F29AB5;
-    background: #FFFFFF;
-    overflow: hidden;
+    align-items: stretch;
+    height: 28px;
+    gap: 0;
 }
 
 .gc-code-input {
-    height: 100%;
-    width: 112px;
-    border: none;
-    padding: 0 10px 0 13px;
-    font-size: 12.5px;
+    height: 28px;
+    width: 72px;
+    box-sizing: border-box;
+    border: 1.5px solid #D9C3A8;
+    border-right: none;
+    border-radius: 999px 0 0 999px;
+    padding: 0 6px 0 10px;
+    font-size: 11.5px;
     font-weight: 800;
-    letter-spacing: 0.4px;
+    letter-spacing: 0.3px;
     text-transform: uppercase;
-    background: transparent;
+    background: #FFFFFF;
     color: var(--cocoa);
     outline: none;
+    margin: 0;
 }
 .gc-code-input::placeholder {
     color: #B9A392;
     font-weight: 700;
     text-transform: none;
 }
-
-.gc-btn-redeem {
-    height: 100%;
-    border-radius: 0;
-    padding: 0 13px;
-    font-size: 12.5px;
-    background: linear-gradient(135deg, #FF7EA5 0%, #EB5A87 100%);
-    color: #FFFFFF;
-    box-shadow: none;
-    white-space: nowrap;
+.gc-code-input:focus {
+    border-color: #EB5A87;
 }
 
-/* 同步時間 + 同步按鈕組合 */
-.gc-hdr-sync-group {
+.gc-btn-redeem {
+    height: 28px;
+    box-sizing: border-box;
+    border: 1.5px solid #EB5A87;
+    border-left: none;
+    border-radius: 0 999px 999px 0;
+    padding: 0 11px 0 9px;
+    font-size: 11.5px;
+    font-weight: 800;
+    background: linear-gradient(135deg, #FF7EA5 0%, #EB5A87 100%);
+    color: #FFFFFF;
+    cursor: pointer;
+    white-space: nowrap;
     display: inline-flex;
     align-items: center;
-    height: 34px;
-    border-radius: 999px;
-    border: 1.5px solid #8AD4A4;
-    background: #EFFAF2;
-    overflow: hidden;
+    justify-content: center;
+    margin: 0;
+    transition: filter 0.12s;
+}
+.gc-btn-redeem:hover {
+    filter: brightness(0.96);
 }
 
 .gc-sync-time-pill {
-    font-size: 12px;
+    height: 28px;
+    box-sizing: border-box;
+    border: 1.5px solid #DECBB7;
+    border-right: none;
+    border-radius: 999px 0 0 999px;
+    padding: 0 7px 0 10px;
+    font-size: 11px;
     font-weight: 800;
-    padding: 0 10px 0 12px;
-    color: #246E3C;
+    background: #FAF2E6;
+    color: var(--cocoa-light);
+    display: inline-flex;
+    align-items: center;
     white-space: nowrap;
+    margin: 0;
 }
 
 .gc-btn-sync {
-    height: 100%;
-    border-radius: 0;
-    padding: 0 12px;
-    font-size: 12.5px;
-    background: linear-gradient(135deg, #43C674, #2BA358);
+    height: 28px;
+    box-sizing: border-box;
+    border: 1.5px solid #2BA358;
+    border-left: none;
+    border-radius: 0 999px 999px 0;
+    padding: 0 11px 0 9px;
+    font-size: 11.5px;
+    font-weight: 800;
+    background: linear-gradient(135deg, #43C674 0%, #2BA358 100%);
     color: #FFFFFF;
-    box-shadow: none;
+    cursor: pointer;
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    transition: filter 0.12s;
+}
+.gc-btn-sync:hover {
+    filter: brightness(0.96);
 }
 .gc-btn-sync.loading {
     opacity: 0.75;
@@ -458,7 +531,6 @@
     cursor: default;
 }
 
-/* 前三名專屬配色（金 / 藍 / 銅 + 柔和遊戲立體陰影） */
 .gc-rank-row.rank-1 {
     background: linear-gradient(180deg, #FFE474 0%, #F2BE29 100%);
     border-color: #D9A112;
@@ -675,6 +747,16 @@
     border-radius: 16px;
 }
 
+@media (max-width: 1020px) {
+    .header.gc-header-compact {
+        flex-wrap: wrap;
+    }
+    .header.gc-header-compact .header-btns,
+    .giftcode-only-btns {
+        flex-wrap: wrap;
+    }
+}
+
 @media (max-width: 1100px) {
     .gc-cards-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -692,6 +774,6 @@
         flex: 0 0 278px;
     }
     .gc-code-input {
-        width: 96px;
+        width: 68px;
     }
 }
