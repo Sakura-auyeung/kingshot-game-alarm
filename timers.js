@@ -656,9 +656,11 @@ function hideAllMainViews() {
     const grid = document.getElementById('gridView');
     const timeline = document.getElementById('timelineView');
     const resView = document.getElementById('resourcesView');
+    const gcView = document.getElementById('giftcodeView');
     if (grid) grid.style.display = 'none';
     if (timeline) timeline.style.display = 'none';
     if (resView) resView.style.display = 'none';
+    if (gcView) gcView.style.display = 'none';
 }
 
 function toggleNavDropdown(event) {
@@ -681,12 +683,15 @@ function switchMainTab(tabName, updateUrlHash = true) {
     const grid = document.getElementById('gridView');
     const timeline = document.getElementById('timelineView');
     const resView = document.getElementById('resourcesView');
+    const gcView = document.getElementById('giftcodeView');
     const timerOnlyBtns = document.getElementById('timerOnlyBtns');
     const resOnlyBtns = document.getElementById('resOnlyBtns');
+    const gcOnlyBtns = document.getElementById('giftcodeOnlyBtns');
     const btn = document.getElementById('toggleBtn');
     const pageTitle = document.getElementById('pageMainTitle');
     const navItemAlarm = document.getElementById('navItemAlarm');
     const navItemResources = document.getElementById('navItemResources');
+    const navItemGiftcode = document.getElementById('navItemGiftcode');
 
     hideAllMainViews();
 
@@ -697,8 +702,12 @@ function switchMainTab(tabName, updateUrlHash = true) {
     if (resOnlyBtns) {
         resOnlyBtns.style.display = (tabName === 'resources') ? 'inline-flex' : 'none';
     }
+    if (gcOnlyBtns) {
+        gcOnlyBtns.style.display = (tabName === 'giftcode') ? 'inline-flex' : 'none';
+    }
     if (navItemAlarm) navItemAlarm.classList.toggle('active', isAlarmSection);
     if (navItemResources) navItemResources.classList.toggle('active', tabName === 'resources');
+    if (navItemGiftcode) navItemGiftcode.classList.toggle('active', tabName === 'giftcode');
 
     if (tabName === 'timeline') {
         if (timeline) timeline.style.display = 'block';
@@ -710,6 +719,10 @@ function switchMainTab(tabName, updateUrlHash = true) {
         if (pageTitle) pageTitle.innerText = '多帳戶資源採集';
         if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
         if (typeof renderMobilizationSection === 'function') renderMobilizationSection();
+    } else if (tabName === 'giftcode') {
+        if (gcView) gcView.style.display = 'block';
+        if (pageTitle) pageTitle.innerText = '禮包碼 & 聯盟名單';
+        if (typeof renderGiftcodeView === 'function') renderGiftcodeView();
     } else {
         tabName = 'grid';
         if (grid) grid.style.display = 'grid';
@@ -743,7 +756,7 @@ function toggleView() {
 
 function restoreTabFromHash() {
     const hash = (window.location.hash || '').replace('#', '').trim();
-    if (hash === 'resources' || hash === 'timeline') {
+    if (hash === 'resources' || hash === 'timeline' || hash === 'giftcode') {
         switchMainTab(hash, false);
     } else {
         switchMainTab('grid', false);
