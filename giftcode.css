@@ -1,0 +1,651 @@
+/* ==========================================
+   GIFTCODE.CSS：禮包碼兌換、My Friend、TER 橫向戰力榜與人事變動
+   ========================================== */
+
+.giftcode-only-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.gc-sync-time-pill {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: #FAF2E6;
+    color: var(--cocoa-light);
+    border: 1.5px dashed #DECBB7;
+    white-space: nowrap;
+}
+
+.gc-btn-sync {
+    background: linear-gradient(135deg, #43C674, #2BA358);
+}
+.gc-btn-sync.loading {
+    opacity: 0.75;
+    pointer-events: none;
+}
+
+.giftcode-view {
+    max-width: 1240px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+/* 頂部浮動兌換控制列 */
+.gc-control-bar {
+    position: sticky;
+    top: 86px;
+    z-index: 80;
+    background: rgba(255, 253, 248, 0.97);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    border: 2.5px solid #F2DFC4;
+    border-radius: 22px;
+    padding: 12px 16px;
+    box-shadow: 0 6px 18px rgba(92, 61, 46, 0.08);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.gc-select-tools {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+
+.gc-tool-btn {
+    border: 1.5px solid #DFCBB5;
+    background: #FAF2E6;
+    color: var(--cocoa);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.15s, background 0.15s, border-color 0.15s;
+}
+.gc-tool-btn:hover {
+    background: #F4E4D0;
+    transform: translateY(-1px);
+}
+.gc-tool-btn.ter {
+    background: #FFF3D6;
+    border-color: #F7D774;
+    color: #8A4F00;
+}
+.gc-tool-btn.friend {
+    background: #FFF0F4;
+    border-color: #F8B4C8;
+    color: #B8325A;
+}
+
+.gc-selected-counter {
+    font-size: 13px;
+    font-weight: 800;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: #EAF8FF;
+    color: #0077B6;
+    border: 1.5px solid #9ED6F2;
+}
+
+.gc-redeem-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-left: auto;
+}
+
+.gc-code-input {
+    height: 38px;
+    width: 190px;
+    border: 2px solid #DFCBB5;
+    border-radius: 999px;
+    padding: 0 15px;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    background: #FFFFFF;
+    color: var(--cocoa);
+    outline: none;
+    transition: border-color 0.15s;
+}
+.gc-code-input:focus {
+    border-color: #FF7EA5;
+}
+
+.gc-btn-redeem {
+    background: linear-gradient(135deg, #FF7EA5 0%, #EB5A87 100%);
+    padding: 8px 16px;
+    font-size: 13.5px;
+}
+
+.gc-tm-notice {
+    width: 100%;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 12px;
+    background: #FFF6E0;
+    color: #8F5400;
+    border: 1.5px dashed #F3C969;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.gc-tm-notice.ready {
+    background: #E8F8EC;
+    color: #26733A;
+    border-color: #9CE0B4;
+}
+
+/* 區塊容器 */
+.gc-section {
+    background: rgba(255, 253, 248, 0.94);
+    border: 3px solid #FFFFFF;
+    outline: 2px solid #F2DFC4;
+    border-radius: 24px;
+    padding: 16px 18px 20px 18px;
+    box-shadow: 0 6px 16px rgba(92, 61, 46, 0.06);
+    position: relative;
+}
+
+.gc-section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1.5px dashed #E6D5BE;
+    flex-wrap: wrap;
+}
+
+.gc-section-title {
+    font-family: var(--font-title);
+    font-size: 24px;
+    color: var(--cocoa);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.gc-section-sub {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--cocoa-light);
+}
+
+/* My Friend 與 非 TER：4 格 1 行卡片 */
+.gc-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.gc-card {
+    background: #FFFFFF;
+    border: 2px solid #EFE2D2;
+    border-radius: 18px;
+    padding: 11px 12px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    cursor: pointer;
+    position: relative;
+    transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s, background 0.14s;
+    user-select: none;
+}
+.gc-card:hover {
+    transform: translateY(-2px);
+    border-color: #E3CBB2;
+    box-shadow: 0 4px 10px rgba(92, 61, 46, 0.08);
+}
+.gc-card.selected {
+    background: #FFF6F9;
+    border-color: #FF7EA5;
+    box-shadow: 0 0 0 2px rgba(255, 126, 165, 0.22);
+}
+
+.gc-avatar-box {
+    width: 48px;
+    height: 48px;
+    border-radius: 13px;
+    flex-shrink: 0;
+    overflow: hidden;
+    background: linear-gradient(135deg, #F4E6D4, #E9D2B8);
+    border: 2px solid #FFFFFF;
+    box-shadow: 0 2px 5px rgba(92, 61, 46, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-title);
+    font-size: 21px;
+    color: var(--cocoa);
+}
+.gc-avatar-box img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.gc-card-info {
+    flex: 1;
+    min-width: 0;
+    padding-right: 22px;
+}
+
+.gc-card-name-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: nowrap;
+}
+
+.gc-card-name {
+    font-family: var(--font-title);
+    font-size: 19px;
+    color: var(--cocoa);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.15;
+}
+
+.gc-default-pill {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #3B88E8;
+    color: #FFFFFF;
+    flex-shrink: 0;
+}
+
+.gc-card-meta-line {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--cocoa-light);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gc-card-stats-line {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--cocoa);
+    margin-top: 3px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.gc-mini-tag {
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+}
+.gc-mini-tag.tg {
+    background: #FFF3D6;
+    color: #9C5A00;
+}
+.gc-mini-tag.power {
+    background: #FFF0F4;
+    color: #B8325A;
+}
+.gc-mini-tag.alliance {
+    background: var(--cocoa);
+    color: #FFFDF6;
+}
+
+/* 卡片右上角勾選框 */
+.gc-check-pill {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    border: 2px solid #D3BFA9;
+    background: #FFFFFF;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 900;
+    color: transparent;
+    transition: all 0.14s;
+}
+.gc-card.selected .gc-check-pill {
+    background: #EB5A87;
+    border-color: #EB5A87;
+    color: #FFFFFF;
+}
+
+/* ==========================================
+   TER 戰力榜（10 個 1 欄，橫向捲動）
+   ========================================== */
+.gc-rank-scroller {
+    display: flex;
+    flex-direction: row;
+    gap: 14px;
+    overflow-x: auto;
+    padding: 4px 2px 12px 2px;
+    scroll-snap-type: x proximity;
+}
+.gc-rank-scroller::-webkit-scrollbar {
+    height: 10px;
+}
+.gc-rank-scroller::-webkit-scrollbar-track {
+    background: #F5ECE0;
+    border-radius: 999px;
+}
+.gc-rank-scroller::-webkit-scrollbar-thumb {
+    background: #D6BEA4;
+    border-radius: 999px;
+    border: 2px solid #F5ECE0;
+}
+
+.gc-rank-col {
+    flex: 0 0 365px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: #FAF3E8;
+    border: 1.5px solid #EADBC8;
+    border-radius: 18px;
+    padding: 10px;
+    scroll-snap-align: start;
+}
+
+.gc-rank-col-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--cocoa-light);
+    padding: 0 6px 4px 6px;
+    border-bottom: 1px dashed #DFCBB5;
+}
+
+.gc-rank-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px 6px 8px;
+    border-radius: 13px;
+    background: #FFFDF8;
+    border: 1.5px solid #EFE2D2;
+    cursor: pointer;
+    user-select: none;
+    transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
+}
+.gc-rank-row:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 7px rgba(92, 61, 46, 0.08);
+}
+.gc-rank-row.selected {
+    border-color: #EB5A87;
+    box-shadow: 0 0 0 2px rgba(235, 90, 135, 0.22);
+}
+.gc-rank-row.no-id {
+    opacity: 0.72;
+    cursor: default;
+}
+
+/* 前三名專屬配色（金 / 藍 / 銅） */
+.gc-rank-row.rank-1 {
+    background: linear-gradient(90deg, #F6CE46 0%, #FDE78A 100%);
+    border-color: #E2B324;
+}
+.gc-rank-row.rank-2 {
+    background: linear-gradient(90deg, #98CEFA 0%, #D3ECFF 100%);
+    border-color: #6BB2EE;
+}
+.gc-rank-row.rank-3 {
+    background: linear-gradient(90deg, #E3A77C 0%, #F4CEB3 100%);
+    border-color: #CD8A5D;
+}
+
+.gc-row-check {
+    width: 19px;
+    height: 19px;
+    border-radius: 6px;
+    border: 2px solid #CBB6A0;
+    background: rgba(255, 255, 255, 0.9);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 900;
+    color: transparent;
+    flex-shrink: 0;
+}
+.gc-rank-row.selected .gc-row-check {
+    background: #EB5A87;
+    border-color: #EB5A87;
+    color: #FFFFFF;
+}
+
+.gc-rank-num {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 900;
+    font-size: 13.5px;
+    color: var(--cocoa);
+    border-radius: 9px;
+}
+.gc-rank-row.rank-1 .gc-rank-num {
+    background: linear-gradient(135deg, #FFDC5E, #D99B00);
+    color: #FFFFFF;
+    text-shadow: 0 1px 2px rgba(92, 61, 46, 0.45);
+    border: 1.5px solid #FFF7CC;
+}
+.gc-rank-row.rank-2 .gc-rank-num {
+    background: linear-gradient(135deg, #B3DEFF, #4E97D1);
+    color: #FFFFFF;
+    text-shadow: 0 1px 2px rgba(27, 94, 133, 0.45);
+    border: 1.5px solid #EAF6FF;
+}
+.gc-rank-row.rank-3 .gc-rank-num {
+    background: linear-gradient(135deg, #E8AE82, #B86B3B);
+    color: #FFFFFF;
+    text-shadow: 0 1px 2px rgba(92, 61, 46, 0.45);
+    border: 1.5px solid #FCE8DA;
+}
+
+.gc-rank-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    flex-shrink: 0;
+    overflow: hidden;
+    background: linear-gradient(135deg, #F4E6D4, #E9D2B8);
+    border: 2px solid #FFFFFF;
+    box-shadow: 0 1px 4px rgba(92, 61, 46, 0.16);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-title);
+    font-size: 16px;
+    color: var(--cocoa);
+}
+.gc-rank-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.gc-rank-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--cocoa);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gc-rank-power {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--cocoa);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.gc-noid-badge {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #FDECEA;
+    color: #B42318;
+    border: 1px solid #F5B7B1;
+    flex-shrink: 0;
+}
+
+/* ==========================================
+   人事變動提示區
+   ========================================== */
+.gc-diff-ok {
+    padding: 14px;
+    border-radius: 16px;
+    background: #E8F8EC;
+    border: 1.5px dashed #9CE0B4;
+    color: #26733A;
+    font-size: 13.5px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.gc-diff-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 14px;
+}
+
+.gc-diff-box {
+    border-radius: 18px;
+    padding: 12px 14px;
+    border: 2px solid #EFE2D2;
+    background: #FFFDF9;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.gc-diff-box.newcomer {
+    background: #FFFDF0;
+    border-color: #F7D774;
+}
+.gc-diff-box.renamed {
+    background: #F0F8FF;
+    border-color: #9ED6F2;
+}
+.gc-diff-box.left {
+    background: #FFF5F5;
+    border-color: #F5B7B1;
+}
+
+.gc-diff-box-title {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--cocoa);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.gc-diff-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid rgba(92, 61, 46, 0.12);
+    border-radius: 12px;
+    padding: 7px 10px;
+}
+
+.gc-diff-item-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.gc-btn-copy-mini {
+    border: 1.5px solid #DECBB7;
+    background: #FAF2E6;
+    color: var(--cocoa);
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.gc-btn-copy-mini:hover {
+    background: #F2DFC8;
+}
+
+.gc-empty-box {
+    padding: 20px;
+    text-align: center;
+    color: var(--cocoa-light);
+    font-size: 13.5px;
+    font-weight: 700;
+    background: #FAF3E8;
+    border: 1.5px dashed #DECBB7;
+    border-radius: 16px;
+}
+
+@media (max-width: 1100px) {
+    .gc-cards-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 720px) {
+    .gc-control-bar {
+        position: static;
+    }
+    .gc-cards-grid {
+        grid-template-columns: 1fr;
+    }
+    .gc-rank-col {
+        flex: 0 0 305px;
+    }
+    .gc-redeem-box {
+        margin-left: 0;
+        width: 100%;
+    }
+    .gc-code-input {
+        flex: 1;
+    }
+}
