@@ -39,6 +39,7 @@ let gcState = {
 
 let gcDbRef = null;
 let isGcSyncing = false;
+let gcSyncTimeoutTimer = null;
 let isGcInitDone = false;
 
 // --- 工具函式 ---
@@ -315,8 +316,13 @@ function gcBuildMergedViews() {
         .map(id => accounts.find(a => a.playerId === id))
         .filter(Boolean);
 
+    // 只要已經喺 TER 榜配對咗（matchedPlayerIds），即使舊資料仲寫緊其他聯盟，都唔再放入「非 TER 成員」
     const nonTerOthers = accounts
-        .filter(a => !friendSet.has(a.playerId) && String(a.allianceAbbr || '').toUpperCase() !== 'TER')
+        .filter(a =>
+            !friendSet.has(a.playerId) &&
+            !matchedPlayerIds.has(a.playerId) &&
+            String(a.allianceAbbr || '').toUpperCase() !== 'TER'
+        )
         .sort((a, b) => Number(b.power || 0) - Number(a.power || 0));
 
     return { friends, terRanking, nonTerOthers, newcomers, renamed, leftTer, selectedSet };
@@ -341,7 +347,6 @@ function renderGiftcodeView() {
     const tmSyncReady = !!window.__KS_SYNC_TM_READY__;
     const tmRedeemReady = !!window.__KS_REDEEM_TM_READY__;
 
-    // 更新頂部整合列元素
     const syncBadge = document.getElementById('gcLastSyncBadge');
     if (syncBadge) {
         syncBadge.innerText = gcState.lastSyncAt ? gcFormatCompactTime(gcState.lastSyncAt) : '尚未同步';
@@ -359,7 +364,6 @@ function renderGiftcodeView() {
         codeInputEl.value = gcState.lastGiftCode || '';
     }
 
-    // 計算各組全選狀態
     const friendValidIds = friends.map(f => f.playerId).filter(Boolean);
     const allFriendsSelected = friendValidIds.length > 0 && friendValidIds.every(id => selectedSet.has(id));
 
@@ -369,7 +373,6 @@ function renderGiftcodeView() {
     const nonTerValidIds = nonTerOthers.map(a => a.playerId).filter(Boolean);
     const allNonTerSelected = nonTerValidIds.length > 0 && nonTerValidIds.every(id => selectedSet.has(id));
 
-    // 只喺未偵測到完整腳本時先顯示提醒
     const tmStatusHtml = (tmSyncReady && tmRedeemReady)
         ? ''
         : `<div class="gc-tm-notice">
@@ -658,6 +661,19 @@ function gcCopyText(text, btnEl) {
 }
 
 // --- 觸發 Tampermonkey 腳本 1：同步最新名單 ---
+function gcResetSyncBtn() {
+    isGcSyncing = false;
+    if (gcSyncTimeoutTimer) {
+        clearTimeout(gcSyncTimeoutTimer);
+        gcSyncTimeoutTimer = null;
+    }
+    const btn = document.getElementById('gcSyncBtn');
+    if (btn) {
+        btn.classList.remove('loading');
+        btn.innerText = '同步';
+    }
+}
+
 function gcRequestSync() {
     if (isGcSyncing) return;
     if (!window.__KS_SYNC_TM_READY__) {
@@ -672,6 +688,14 @@ function gcRequestSync() {
         btn.innerText = '同步中';
     }
 
+    if (gcSyncTimeoutTimer) clearTimeout(gcSyncTimeoutTimer);
+    gcSyncTimeoutTimer = setTimeout(() => {
+        if (isGcSyncing) {
+            gcResetSyncBtn();
+            alert('同步逾時（超過 25 秒無回應），請再試一次。');
+        }
+    }, 25000);
+
     const pwd = typeof KVK_SITE_PASSWORD !== 'undefined' ? KVK_SITE_PASSWORD : '';
     window.dispatchEvent(new CustomEvent('ks-request-sync', {
         detail: { password: pwd }
@@ -679,12 +703,7 @@ function gcRequestSync() {
 }
 
 window.addEventListener('ks-sync-result', (e) => {
-    isGcSyncing = false;
-    const btn = document.getElementById('gcSyncBtn');
-    if (btn) {
-        btn.classList.remove('loading');
-        btn.innerText = '同步';
-    }
+    gcResetSyncBtn();
 
     const res = e.detail || {};
     const errors = [];
