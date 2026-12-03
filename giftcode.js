@@ -32,6 +32,7 @@ let gcState = {
     k1177Ter: [],
     friendIds: [...DEFAULT_MY_FRIEND_IDS],
     selectedIds: [],
+    renameHistory: [],
     lastGiftCode: '',
     lastSyncAt: null,
     updatedAt: 0
@@ -106,6 +107,52 @@ function gcRenderAvatarHtml(avatarUrl, name, boxClass = 'gc-avatar-box') {
     `;
 }
 
+// --- 改名記錄讀寫與清理 ---
+function gcPushRenameRecord({ playerId, oldName, newName, reason, updatedAt }) {
+    const pid = String(playerId || '').trim();
+    const oldStr = String(oldName || '').trim();
+    const newStr = String(newName || '').trim();
+    if (!pid || !oldStr || !newStr) return false;
+    if (gcNormName(oldStr) === gcNormName(newStr)) return false;
+
+    if (!Array.isArray(gcState.renameHistory)) gcState.renameHistory = [];
+    const exists = gcState.renameHistory.some(item =>
+        String(item.playerId) === pid &&
+        gcNormName(item.oldName) === gcNormName(oldStr) &&
+        gcNormName(item.newName) === gcNormName(newStr)
+    );
+    if (exists) return false;
+
+    gcState.renameHistory.unshift({
+        playerId: pid,
+        oldName: oldStr,
+        newName: newStr,
+        reason: String(reason || '名稱變更'),
+        updatedAt: updatedAt || Date.now()
+    });
+
+    if (gcState.renameHistory.length > 100) {
+        gcState.renameHistory = gcState.renameHistory.slice(0, 100);
+    }
+    return true;
+}
+
+function gcDeleteRenameRecord(idx) {
+    if (!Array.isArray(gcState.renameHistory)) return;
+    if (idx < 0 || idx >= gcState.renameHistory.length) return;
+    gcState.renameHistory.splice(idx, 1);
+    gcSaveState();
+    renderGiftcodeView();
+}
+
+function gcClearRenameHistory() {
+    if (!Array.isArray(gcState.renameHistory) || gcState.renameHistory.length === 0) return;
+    if (!confirm('確定要清空所有改名記錄？')) return;
+    gcState.renameHistory = [];
+    gcSaveState();
+    renderGiftcodeView();
+}
+
 // --- Firebase 與本地讀寫 ---
 function gcLoadLocal() {
     try {
@@ -125,6 +172,7 @@ function gcApplyData(data) {
     if (Array.isArray(data.k1177Ter)) gcState.k1177Ter = data.k1177Ter;
     if (Array.isArray(data.friendIds) && data.friendIds.length > 0) gcState.friendIds = data.friendIds;
     if (Array.isArray(data.selectedIds)) gcState.selectedIds = data.selectedIds;
+    if (Array.isArray(data.renameHistory)) gcState.renameHistory = data.renameHistory;
     if (typeof data.lastGiftCode === 'string') gcState.lastGiftCode = data.lastGiftCode;
     if (data.lastSyncAt) gcState.lastSyncAt = data.lastSyncAt;
     if (typeof data.updatedAt === 'number') gcState.updatedAt = data.updatedAt;
@@ -137,6 +185,7 @@ function gcSaveState() {
         k1177Ter: gcState.k1177Ter,
         friendIds: gcState.friendIds,
         selectedIds: gcState.selectedIds,
+        renameHistory: gcState.renameHistory || [],
         lastGiftCode: gcState.lastGiftCode,
         lastSyncAt: gcState.lastSyncAt,
         updatedAt: gcState.updatedAt
@@ -266,7 +315,6 @@ function gcBuildMergedViews() {
                         oldName: matchedAcc.name,
                         newName: k.name,
                         playerId: matchedAcc.playerId,
-                        avatar: k.avatar || matchedAcc.avatar,
                         reason: matchType === 'avatar' ? '頭像網址相同' : '戰力數值接近'
                     });
                 }
@@ -316,7 +364,6 @@ function gcBuildMergedViews() {
         .map(id => accounts.find(a => a.playerId === id))
         .filter(Boolean);
 
-    // 只要已經喺 TER 榜配對咗（matchedPlayerIds），即使舊資料仲寫緊其他聯盟，都唔再放入「非 TER 成員」
     const nonTerOthers = accounts
         .filter(a =>
             !friendSet.has(a.playerId) &&
@@ -442,11 +489,67 @@ function renderGiftcodeView() {
             `;
         }).join('');
 
+    // 合併「已保留嘅改名記錄」同「今次即時比對發現嘅改名」（去重，唔顯示 ICON）
+    const savedRenames = (gcState.renameHistory || []).map((item, idx) => ({
+        playerId: item.playerId,
+        oldName: item.oldName,
+        newName: item.newName,
+        reason: item.reason || '名稱變更',
+        updatedAt: item.updatedAt || null,
+        historyIdx: idx
+    }));
+
+    const displayRenames = [...savedRenames];
+    renamed.forEach(r => {
+        const dup = displayRenames.some(d =>
+            String(d.playerId) === String(r.playerId) &&
+            gcNormName(d.oldName) === gcNormName(r.oldName) &&
+            gcNormName(d.newName) === gcNormName(r.newName)
+        );
+        if (!dup) {
+            displayRenames.unshift({
+                playerId: r.playerId,
+                oldName: r.oldName,
+                newName: r.newName,
+                reason: r.reason || '頭像／戰力吻合',
+                updatedAt: null,
+                historyIdx: -1
+            });
+        }
+    });
+
+    const renderRenameBoxHtml = () => {
+        if (displayRenames.length === 0) return '';
+        return `
+            <div class="gc-diff-box renamed">
+                <div class="gc-diff-box-title">
+                    <span>✏️ 改名記錄（共 ${displayRenames.length} 筆）</span>
+                    ${savedRenames.length > 0 ? `<button type="button" class="gc-btn-copy-mini" onclick="gcClearRenameHistory()">清空記錄</button>` : ''}
+                </div>
+                ${displayRenames.map(r => `
+                    <div class="gc-diff-item">
+                        <div class="gc-diff-item-text">
+                            <div><strong>${gcEscapeHtml(r.oldName)}</strong> ➔ <strong>${gcEscapeHtml(r.newName)}</strong></div>
+                            <div style="color:var(--cocoa-light);">#${gcEscapeHtml(r.playerId)} · ${gcEscapeHtml(r.reason)}${r.updatedAt ? ` · ${gcFormatCompactTime(r.updatedAt)}` : ''}</div>
+                        </div>
+                        ${r.historyIdx >= 0 ? `<button type="button" class="gc-btn-copy-mini" title="刪除此記錄" onclick="gcDeleteRenameRecord(${r.historyIdx})">✕</button>` : ''}
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    };
+
     let diffHtml = '';
     if (gcState.k1177Ter.length === 0) {
         diffHtml = `<div class="gc-empty-box">未同步 k1177ks 全盟名單，撳右上角「同步」就會自動核對新人、改名同退盟成員。</div>`;
-    } else if (newcomers.length === 0 && renamed.length === 0 && leftTer.length === 0) {
+        if (displayRenames.length > 0) {
+            diffHtml += `<div class="gc-diff-groups" style="margin-top:12px;">${renderRenameBoxHtml()}</div>`;
+        }
+    } else if (newcomers.length === 0 && leftTer.length === 0) {
         diffHtml = `<div class="gc-diff-ok">✅ TER 名單同 kingshot.net 完全同步（共 ${terRanking.length} 人），目前冇待抓 ID 新人或退盟成員！</div>`;
+        if (displayRenames.length > 0) {
+            diffHtml += `<div class="gc-diff-groups" style="margin-top:12px;">${renderRenameBoxHtml()}</div>`;
+        }
     } else {
         diffHtml = `<div class="gc-diff-groups">`;
 
@@ -471,25 +574,7 @@ function renderGiftcodeView() {
             `;
         }
 
-        if (renamed.length > 0) {
-            diffHtml += `
-                <div class="gc-diff-box renamed">
-                    <div class="gc-diff-box-title">
-                        <span>✏️ 疑似改名成員（頭像／戰力吻合）</span>
-                        <span>${renamed.length} 人</span>
-                    </div>
-                    ${renamed.map(r => `
-                        <div class="gc-diff-item">
-                            ${gcRenderAvatarHtml(r.avatar, r.newName, 'gc-rank-avatar')}
-                            <div class="gc-diff-item-text">
-                                <div><strong>${gcEscapeHtml(r.oldName)}</strong> ➔ <strong>${gcEscapeHtml(r.newName)}</strong></div>
-                                <div style="color:var(--cocoa-light);">#${r.playerId} · ${r.reason}</div>
-                            </div>
-                        </div>
-                    `).join('')}
-                </div>
-            `;
-        }
+        diffHtml += renderRenameBoxHtml();
 
         if (leftTer.length > 0) {
             diffHtml += `
@@ -627,7 +712,14 @@ function gcSelectGroup(groupType) {
     if (groupType === 'none') {
         next.clear();
     } else if (groupType === 'all') {
-        accounts.forEach(a => next.add(a.playerId));
+        const { friends, terRanking } = gcBuildMergedViews();
+        next.clear();
+        friends.forEach(a => {
+            if (a && a.playerId) next.add(a.playerId);
+        });
+        terRanking.forEach(m => {
+            if (m && m.hasId && m.playerId) next.add(m.playerId);
+        });
     } else if (groupType === 'friends') {
         accounts.filter(a => friendSet.has(a.playerId)).forEach(a => next.add(a.playerId));
     } else if (groupType === 'ter') {
@@ -707,9 +799,11 @@ window.addEventListener('ks-sync-result', (e) => {
 
     const res = e.detail || {};
     const errors = [];
+    const nowTs = Date.now();
+    const prevAccountsMap = new Map((gcState.accounts || []).map(a => [String(a.playerId), a]));
 
     if (res.kingshotOk && res.kingshotData?.data?.accounts) {
-        gcState.accounts = res.kingshotData.data.accounts.map(a => ({
+        const nextAccounts = res.kingshotData.data.accounts.map(a => ({
             playerId: String(a.playerId),
             name: String(a.name || ''),
             kingdom: Number(a.kingdom || 1177),
@@ -720,6 +814,22 @@ window.addEventListener('ks-sync-result', (e) => {
             isPrimary: !!a.isPrimary,
             avatar: a.profilePhoto || ''
         }));
+
+        // 偵測同一 playerId 喺 kingshot.net 前後兩次同步之間改咗名
+        nextAccounts.forEach(newAcc => {
+            const oldAcc = prevAccountsMap.get(newAcc.playerId);
+            if (oldAcc && oldAcc.name && newAcc.name && gcNormName(oldAcc.name) !== gcNormName(newAcc.name)) {
+                gcPushRenameRecord({
+                    playerId: newAcc.playerId,
+                    oldName: oldAcc.name,
+                    newName: newAcc.name,
+                    reason: 'kingshot.net 名稱更新',
+                    updatedAt: nowTs
+                });
+            }
+        });
+
+        gcState.accounts = nextAccounts;
     } else {
         errors.push(`kingshot.net 讀取失敗（${res.kingshotErr || '請先登入 kingshot.net'}）`);
     }
@@ -736,7 +846,19 @@ window.addEventListener('ks-sync-result', (e) => {
     }
 
     if (res.kingshotOk || res.k1177Ok) {
-        gcState.lastSyncAt = Date.now();
+        // 同步後再交叉比對一次，把頭像／戰力推斷到嘅改名一齊存入歷史記錄
+        const { renamed } = gcBuildMergedViews();
+        renamed.forEach(r => {
+            gcPushRenameRecord({
+                playerId: r.playerId,
+                oldName: r.oldName,
+                newName: r.newName,
+                reason: r.reason,
+                updatedAt: nowTs
+            });
+        });
+
+        gcState.lastSyncAt = nowTs;
         gcSaveState();
         renderGiftcodeView();
     }
