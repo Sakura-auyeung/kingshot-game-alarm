@@ -873,7 +873,7 @@ function gcCopyText(text, btnEl) {
     });
 }
 
-// --- 觸發 Tampermonkey 腳本 1：同步最新名單 ---
+// --- 觸發 Tampermonkey 腳本 1：背景刷新並同步最新名單 ---
 function gcResetSyncBtn() {
     isGcSyncing = false;
     if (gcSyncTimeoutTimer) {
@@ -889,7 +889,20 @@ function gcResetSyncBtn() {
 
 function gcRequestSync(opts = {}) {
     const silent = !!(opts && opts.silent);
-    if (isGcSyncing) return;
+    const shouldRefresh = opts.refresh !== false;
+
+    if (isGcSyncing) {
+        if (!silent && isGcSilentSync) {
+            isGcSilentSync = false;
+            const btn = document.getElementById('gcSyncBtn');
+            if (btn) {
+                btn.classList.add('loading');
+                btn.innerText = '同步中';
+            }
+        }
+        return;
+    }
+
     if (!window.__KS_SYNC_TM_READY__) {
         if (!silent) {
             alert('未偵測到「名單同步助手」Tampermonkey 腳本！請先確認已安裝並啟用腳本，然後重新整理網頁。');
@@ -905,6 +918,7 @@ function gcRequestSync(opts = {}) {
         btn.innerText = '同步中';
     }
 
+    // 配合 kingshot.net sync-all 全帳刷新需時約 10-25 秒，將逾時放寬至 65 秒
     if (gcSyncTimeoutTimer) clearTimeout(gcSyncTimeoutTimer);
     gcSyncTimeoutTimer = setTimeout(() => {
         if (isGcSyncing) {
@@ -912,14 +926,17 @@ function gcRequestSync(opts = {}) {
             isGcSilentSync = false;
             gcResetSyncBtn();
             if (!wasSilent) {
-                alert('同步逾時（超過 25 秒無回應），請再試一次。');
+                alert('同步逾時（超過 65 秒無回應），請再試一次。');
             }
         }
-    }, 25000);
+    }, 65000);
 
     const pwd = typeof KVK_SITE_PASSWORD !== 'undefined' ? KVK_SITE_PASSWORD : '';
     window.dispatchEvent(new CustomEvent('ks-request-sync', {
-        detail: { password: pwd }
+        detail: {
+            password: pwd,
+            refresh: shouldRefresh
+        }
     }));
 }
 
@@ -932,6 +949,10 @@ window.addEventListener('ks-sync-result', (e) => {
     const errors = [];
     const nowTs = Date.now();
     const prevAccountsMap = new Map((gcState.accounts || []).map(a => [String(a.playerId), a]));
+
+    if (res.kingshotRefreshed === false && res.kingshotRefreshErr) {
+        console.warn('kingshot.net 背景 sync-all 略過或失敗（仍繼續讀取名單）:', res.kingshotRefreshErr);
+    }
 
     if (res.kingshotOk && res.kingshotData?.data?.accounts) {
         const nextAccounts = res.kingshotData.data.accounts.map(a => ({
