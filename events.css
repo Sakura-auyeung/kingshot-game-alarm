@@ -1,0 +1,555 @@
+/* ==========================================
+   EVENTS.CSS：⚔️ 活動鬧鐘 3 大區（777 / TER / 個人活動）、圖像化點亮與拖拉頭像
+   ========================================== */
+.events-view {
+    display: none;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 1260px;
+    margin: 0 auto;
+    position: relative;
+    z-index: 4;
+}
+
+/* 頂部「即將開打」摘要條 */
+.ev-upcoming-bar {
+    background: rgba(255, 255, 255, 0.96);
+    border: 2px solid #F0DFC8;
+    border-radius: 18px;
+    padding: 10px 14px;
+    box-shadow: 0 3px 10px rgba(92, 61, 46, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ev-upcoming-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--cocoa);
+}
+
+.ev-upcoming-hint {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--cocoa-light);
+}
+
+.ev-upcoming-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ev-upcoming-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: #FFF9EF;
+    border: 1.5px solid #EAD7BF;
+    border-radius: 12px;
+    padding: 6px 10px;
+    font-size: 12px;
+    color: var(--cocoa);
+}
+
+.ev-upcoming-pill.urgent {
+    background: #FFF0EE;
+    border-color: #F04438;
+}
+
+.ev-upcoming-pill.active-now {
+    background: #FFF4E5;
+    border-color: #FF8A3D;
+}
+
+.ev-upcoming-icon {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
+.ev-upcoming-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    line-height: 1.25;
+}
+
+.ev-upcoming-avatars {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.ev-upcoming-mini-av {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid #FF8A3D;
+}
+
+/* 3 大區網格 */
+.events-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.ev-column {
+    border-radius: 24px;
+    padding: 14px 14px 16px 14px;
+    border: 2.5px solid;
+    box-shadow: 0 5px 14px rgba(92, 61, 46, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+
+/* 左・中兩區（聯盟活動：暖杏／暖蜜桃底色） */
+.ev-column.col-777 {
+    background: linear-gradient(180deg, #FFF7EC 0%, #FFF1DF 100%);
+    border-color: #F2D2A9;
+}
+
+.ev-column.col-ter {
+    background: linear-gradient(180deg, #FFF5F2 0%, #FFECE6 100%);
+    border-color: #F3C4B8;
+}
+
+/* 右側第 3 區（個人活動：截然不同嘅淺霧藍紫底色） */
+.ev-column.col-personal {
+    background: linear-gradient(180deg, #F1F6FF 0%, #E7F0FF 100%);
+    border-color: #BFD4F7;
+}
+
+.ev-col-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 8px;
+    border-bottom: 2px dashed rgba(92, 61, 46, 0.14);
+}
+
+.col-personal .ev-col-header {
+    border-bottom-color: rgba(45, 90, 160, 0.18);
+}
+
+.ev-col-title {
+    font-family: var(--font-title);
+    font-size: 20px;
+    color: var(--cocoa);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.col-personal .ev-col-title {
+    color: #24467A;
+}
+
+.ev-col-badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.85);
+    color: var(--cocoa-light);
+    border: 1px solid rgba(92, 61, 46, 0.12);
+}
+
+.col-personal .ev-col-badge {
+    color: #365B96;
+    border-color: #C7DAFA;
+}
+
+/* 活動單卡 */
+.ev-card {
+    background: rgba(255, 255, 255, 0.94);
+    border: 1.8px solid #EFE0CC;
+    border-radius: 16px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.col-personal .ev-card {
+    border-color: #CEDFF9;
+    background: rgba(255, 255, 255, 0.96);
+}
+
+.ev-card.has-lit {
+    border-color: #FF9F43;
+    box-shadow: 0 3px 10px rgba(255, 159, 67, 0.15);
+}
+
+.col-personal .ev-card.has-lit {
+    border-color: #5C8DF6;
+    box-shadow: 0 3px 10px rgba(92, 141, 246, 0.16);
+}
+
+.ev-card.due-today {
+    border: 2.5px solid #B8292F !important;
+}
+
+.ev-card.due-tomorrow {
+    border: 2.5px solid #1D4E89 !important;
+}
+
+.ev-card-main-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.ev-icon-btn {
+    position: relative;
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    border: 1.5px solid #EFE2D2;
+    background: #FFFDF9;
+    padding: 3px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.15s;
+}
+
+.ev-icon-btn:hover {
+    transform: scale(1.05);
+}
+
+.ev-icon-btn img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transition: opacity 0.2s, filter 0.2s;
+}
+
+.ev-card:not(.has-lit) .ev-icon-btn img {
+    opacity: 0.72;
+}
+
+.ev-icon-corner-badge {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #FF8A3D;
+    color: #FFFFFF;
+    border: 1.5px solid #FFFFFF;
+    font-size: 10.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.ev-icon-corner-badge.muted {
+    background: #BFB1A3;
+}
+
+.ev-center-inputs {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ev-datetime-line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.ev-date-input {
+    height: 26px;
+    padding: 1px 5px;
+    border-radius: 8px;
+    border: 1.5px solid #DFCBB5;
+    background: #FFFDF9;
+    font-family: var(--font-body);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--cocoa);
+    width: 110px;
+    box-sizing: border-box;
+}
+
+.ev-time-input,
+.ev-time-select {
+    height: 26px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    border: 1.5px solid #DFCBB5;
+    background: #FFFDF9;
+    font-family: var(--font-body);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--cocoa);
+    box-sizing: border-box;
+}
+
+.ev-time-input {
+    width: 78px;
+}
+
+.ev-time-select {
+    max-width: 115px;
+}
+
+.ev-tz-btn {
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1.5px solid #D9C3AC;
+    background: #FAF3E8;
+    color: var(--cocoa);
+    font-size: 10.5px;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s;
+}
+
+.ev-tz-btn.utc {
+    background: #E9F2FF;
+    border-color: #9EC0F8;
+    color: #214B8F;
+}
+
+.ev-tz-btn.hkt {
+    background: #FFF0DF;
+    border-color: #F4BA7A;
+    color: #9A4A00;
+}
+
+.ev-meta-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--cocoa-light);
+    font-weight: 600;
+    flex-wrap: wrap;
+}
+
+.ev-cd-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: linear-gradient(180deg, transparent 36%, #FFF078 36%, #FFE352 94%, transparent 94%);
+    color: var(--cocoa);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.ev-cd-chip.running {
+    background: #FFE8D6;
+    color: #B43C00;
+}
+
+.ev-cd-chip.idle {
+    background: transparent;
+    color: #9E8E7E;
+    font-weight: 600;
+}
+
+/* 人頭拖拉與點亮區 */
+.ev-avatar-zone {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 6px;
+    border-radius: 12px;
+    border: 1.5px dashed transparent;
+    background: rgba(248, 242, 234, 0.72);
+    flex-shrink: 0;
+    transition: border-color 0.15s, background 0.15s;
+}
+
+.col-personal .ev-avatar-zone {
+    background: rgba(235, 243, 255, 0.8);
+}
+
+.ev-avatar-zone.drag-over {
+    border-color: #FF8A3D;
+    background: #FFF0DB;
+}
+
+.ev-avatar-btn {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    padding: 0;
+    border: 2px dashed #C7B7A6;
+    background: #FFFFFF;
+    cursor: grab;
+    overflow: hidden;
+    opacity: 0.34;
+    filter: grayscale(70%);
+    transition: transform 0.15s, opacity 0.15s, filter 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.ev-avatar-btn:hover {
+    opacity: 0.75;
+    transform: translateY(-1px);
+}
+
+.ev-avatar-btn.lit {
+    opacity: 1;
+    filter: none;
+    border: 2.5px solid #FF8A3D;
+    box-shadow: 0 0 0 2px rgba(255, 138, 61, 0.24);
+    transform: scale(1.06);
+}
+
+.col-personal .ev-avatar-btn.lit {
+    border-color: #467AF2;
+    box-shadow: 0 0 0 2px rgba(70, 122, 242, 0.24);
+}
+
+.ev-avatar-btn:active {
+    cursor: grabbing;
+}
+
+.ev-avatar-btn img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    pointer-events: none;
+}
+
+/* 展開／收起控制列（Cesares Fury & Eternity's Reach） */
+.ev-expand-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1.5px solid #DFCBB5;
+    background: #FAF3E8;
+    color: var(--cocoa);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.ev-expand-btn:hover {
+    background: #F1E1CA;
+}
+
+.col-personal .ev-expand-btn {
+    border-color: #B9CFF7;
+    background: #ECF3FF;
+    color: #24467A;
+}
+
+.ev-drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 7px;
+    border-top: 1.5px dashed rgba(92, 61, 46, 0.15);
+}
+
+/* Cesares Fury 5 層子行 */
+.ev-cesares-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    padding: 5px 7px;
+    border-radius: 10px;
+    background: #FFF9F1;
+    border: 1px solid #EFE0CC;
+}
+
+.ev-cesares-row.checked {
+    background: #FFF3E2;
+    border-color: #F4BA7A;
+}
+
+.ev-lv-check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--cocoa);
+    cursor: pointer;
+    min-width: 48px;
+}
+
+.ev-lv-check-label input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: #FF8A3D;
+    cursor: pointer;
+}
+
+.ev-cesares-inputs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+/* Eternity's Reach 5 時段子行 */
+.ev-er-slot-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 11px;
+    background: #F7FAFF;
+    border: 1.5px solid #DCE8FC;
+}
+
+.ev-er-slot-row.has-lit {
+    background: #EAF2FF;
+    border-color: #7FA8F8;
+}
+
+.ev-er-slot-left {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ev-er-slot-top {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+@media (max-width: 1080px) {
+    .events-grid {
+        grid-template-columns: 1fr;
+    }
+}
