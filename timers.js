@@ -1,5 +1,5 @@
 // ==========================================
-// TIMERS.JS：計時器輸入、主畫面渲染、時間線渲染、分頁切換與啟動
+// TIMERS.JS：計時器輸入、主畫面渲染、時間線渲染、活動鬧鐘接駁、分頁切換與啟動
 // ==========================================
 
 function onTimerInputFocus(inputEl) {
@@ -559,7 +559,6 @@ function tickTimers() {
                     el.innerText = formatCountdown(remain);
                 } else if (remain <= 0) {
                     const evKey = `timer_${acc.id}_${cat}_${it.id}_${endMs}`;
-                    // 計時完結後自動歸 0（0天 00時 00分）
                     it.endTime = null;
                     it.d = 0;
                     it.h = 0;
@@ -644,6 +643,11 @@ function tickTimers() {
     }
 
     updateTimeline(false);
+
+    // 每秒同時掃描⚔️活動鬧鐘（背景亦會準時響）
+    if (typeof tickEventAlarms === 'function') {
+        tickEventAlarms();
+    }
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -660,10 +664,12 @@ document.addEventListener('visibilitychange', () => {
 function hideAllMainViews() {
     const grid = document.getElementById('gridView');
     const timeline = document.getElementById('timelineView');
+    const eventsView = document.getElementById('eventsView');
     const resView = document.getElementById('resourcesView');
     const gcView = document.getElementById('giftcodeView');
     if (grid) grid.style.display = 'none';
     if (timeline) timeline.style.display = 'none';
+    if (eventsView) eventsView.style.display = 'none';
     if (resView) resView.style.display = 'none';
     if (gcView) gcView.style.display = 'none';
 }
@@ -687,6 +693,7 @@ function selectNavPage(tabName) {
 function switchMainTab(tabName, updateUrlHash = true) {
     const grid = document.getElementById('gridView');
     const timeline = document.getElementById('timelineView');
+    const eventsView = document.getElementById('eventsView');
     const resView = document.getElementById('resourcesView');
     const gcView = document.getElementById('giftcodeView');
     const timerOnlyBtns = document.getElementById('timerOnlyBtns');
@@ -700,7 +707,7 @@ function switchMainTab(tabName, updateUrlHash = true) {
 
     hideAllMainViews();
 
-    const isAlarmSection = (tabName === 'grid' || tabName === 'timeline');
+    const isAlarmSection = (tabName === 'grid' || tabName === 'timeline' || tabName === 'events');
     if (timerOnlyBtns) {
         timerOnlyBtns.style.display = isAlarmSection ? 'inline-flex' : 'none';
     }
@@ -714,7 +721,12 @@ function switchMainTab(tabName, updateUrlHash = true) {
     if (navItemResources) navItemResources.classList.toggle('active', tabName === 'resources');
     if (navItemGiftcode) navItemGiftcode.classList.toggle('active', tabName === 'giftcode');
 
-    if (tabName === 'timeline') {
+    if (tabName === 'events') {
+        if (eventsView) eventsView.style.display = 'flex';
+        if (btn) btn.innerHTML = '<img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> 切換 3 欄視圖';
+        if (pageTitle) pageTitle.innerText = '活動鬧鐘';
+        if (typeof renderEventsView === 'function') renderEventsView();
+    } else if (tabName === 'timeline') {
         if (timeline) timeline.style.display = 'block';
         if (btn) btn.innerHTML = '<img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> 切換 3 欄視圖';
         if (pageTitle) pageTitle.innerText = '多帳戶鬧鐘助手';
@@ -731,7 +743,7 @@ function switchMainTab(tabName, updateUrlHash = true) {
     } else {
         tabName = 'grid';
         if (grid) grid.style.display = 'grid';
-        if (btn) btn.innerHTML = '<img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> 切換時間線';
+        if (btn) btn.innerHTML = '<img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> ⚔️ 活動鬧鐘';
         if (pageTitle) pageTitle.innerText = '多帳戶鬧鐘助手';
     }
 
@@ -754,14 +766,16 @@ function openTimelineView() {
 }
 
 function toggleView() {
+    const eventsView = document.getElementById('eventsView');
     const timeline = document.getElementById('timelineView');
-    const isCurrentlyOpen = timeline && timeline.style.display === 'block';
-    switchMainTab(isCurrentlyOpen ? 'grid' : 'timeline');
+    const isSubOpen = (eventsView && eventsView.style.display === 'flex') ||
+                      (timeline && timeline.style.display === 'block');
+    switchMainTab(isSubOpen ? 'grid' : 'events');
 }
 
 function restoreTabFromHash() {
     const hash = (window.location.hash || '').replace('#', '').trim();
-    if (hash === 'resources' || hash === 'timeline' || hash === 'giftcode') {
+    if (hash === 'resources' || hash === 'timeline' || hash === 'giftcode' || hash === 'events') {
         switchMainTab(hash, false);
     } else {
         switchMainTab('grid', false);
@@ -791,6 +805,7 @@ function init() {
     loadNotifHistory();
     loadLocalBackups();
     if (typeof initGiftcodeSync === 'function') initGiftcodeSync();
+    if (typeof initEventsAlarm === 'function') initEventsAlarm();
     updateSunlightToggleBtnUI();
     renderGrid();
     restoreTabFromHash();
