@@ -142,7 +142,8 @@ function evFormatShortCountdown(ms) {
     const m = Math.floor((totalSec % 3600) / 60);
     const s = totalSec % 60;
     const p = (n) => String(n).padStart(2, '0');
-    if (d > 0) return `${d}天 ${p(h)}:${p(m)}`; if (h > 0) return `${h}:${p(m)}:${p(s)}`;
+    if (d > 0) return `${d}天 ${p(h)}:${p(m)}`;
+    if (h > 0) return `${h}:${p(m)}:${p(s)}`;
     return `${p(m)}:${p(s)}`;
 }
 
@@ -162,7 +163,174 @@ function evGetDueClass(startDate, now) {
     if (hktTarget.dateStr === hktNow.dateStr) return 'due-today';
     const [ny, nm, nd] = hktNow.dateStr.split('-').map(Number);
     const tomDate = new Date(Date.UTC(ny, nm - 1, nd + 1));
-    const tomStr = `${tomDate.getUTCFullYear()}-${String(tomDate.getUTCMonth() + 1).padStart(2, '0')}-${String(tomDate.getUTCDate()).padStart(2, '0')}`; if (hktTarget.dateStr === tomStr && (startDate.getTime() - now.getTime()) <= 24 * 3600 * 1000) { return 'due-tomorrow'; } return ''; }  function evGetAvatarSrc(accId) { const p = typeof profiles !== 'undefined' ? profiles[accId] : null; if (p && p.avatar) return p.avatar; return typeof getBearFaceFile === 'function' ? getBearFaceFile(accId) : './assets/chara_face_1-1.png'; }  function evGetAccountLabel(accId) { return typeof getDisplayAccountName === 'function' ? getDisplayAccountName(accId) : accId.toUpperCase(); }  // --- Firebase 與本地讀寫 --- function evMergeWithDefaults(raw) { const def = evCreateDefaultState(); if (!raw \vert{}\vert{} typeof raw !== 'object') return def;  EV_ALLIANCES.forEach(al => { const srcAl = raw.alliances?.[al]; if (!srcAl) return;  ['bt', 'swordland', 'tac', 'viking'].forEach(key => { if (srcAl[key]) { def.alliances[al][key] = { ...def.alliances[al][key], ...srcAl[key], lit: Array.isArray(srcAl[key].lit) ? [...srcAl[key].lit] : [] }; } });  if (srcAl.cesares) { def.alliances[al].cesares.lit = Array.isArray(srcAl.cesares.lit) ? [...srcAl.cesares.lit] : []; def.alliances[al].cesares.expanded = !!srcAl.cesares.expanded; if (Array.isArray(srcAl.cesares.levels)) { def.alliances[al].cesares.levels = def.alliances[al].cesares.levels.map((lvDef, idx) => { const srcLv = srcAl.cesares.levels[idx] \vert{}\vert{} {}; return { ...lvDef, ...srcLv, lv: idx + 1, checked: !!srcLv.checked }; }); } } });  const srcEr = raw.personal?.eternity; if (srcEr) { def.personal.eternity.date = srcEr.date \vert{}\vert{} def.personal.eternity.date; def.personal.eternity.tz = srcEr.tz \vert{}\vert{} 'UTC'; def.personal.eternity.expanded = !!srcEr.expanded; if (Array.isArray(srcEr.slots)) { def.personal.eternity.slots = def.personal.eternity.slots.map((sDef, idx) => { const srcS = srcEr.slots[idx] \vert{}\vert{} {}; return { ...sDef, ...srcS, idx, lit: Array.isArray(srcS.lit) ? [...srcS.lit] : [] }; }); } }  if (typeof raw.updatedAt === 'number') def.updatedAt = raw.updatedAt; return def; }  function evSaveState() { eventsState.updatedAt = Date.now(); try { localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(eventsState)); } catch (e) {}  if (typeof hasFirebase !== 'undefined' && hasFirebase && evDbRef) { evDbRef.set(eventsState).catch(err => console.warn('Events Firebase 寫入失敗:', err)); } }  function initEventsAlarm() { if (isEvInitDone) return; isEvInitDone = true;  try { const raw = localStorage.getItem(EVENTS_STORAGE_KEY); if (raw) eventsState = evMergeWithDefaults(JSON.parse(raw)); } catch (e) {}  if (typeof hasFirebase !== 'undefined' && hasFirebase && typeof db !== 'undefined' && db) { evDbRef = db.ref(EVENTS_DB_PATH); evDbRef.on('value', (snap) => { const val = snap.val(); if (val && typeof val === 'object') { eventsState = evMergeWithDefaults(val); try { localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(eventsState)); } catch (e) {} if (document.getElementById('eventsView')?.style.display === 'flex') { renderEventsView(); } } }); } }  // --- 互動操作：人頭點亮 / 拖拉互斥 --- function evToggleAvatar(scope, subKey, accId) { if (typeof ensureAudioContextUnlocked === 'function') ensureAudioContextUnlocked();  if (scope === '777' \vert{}\vert{} scope === 'ter') { const otherScope = scope === '777' ? 'ter' : '777'; const targetObj = eventsState.alliances[scope][subKey]; const otherObj = eventsState.alliances[otherScope][subKey]; if (!targetObj) return;  const wasEmpty = targetObj.lit.length === 0; const idx = targetObj.lit.indexOf(accId); if (idx >= 0) { targetObj.lit.splice(idx, 1); if (subKey === 'cesares' && targetObj.lit.length === 0) { targetObj.expanded = false; targetObj.levels.forEach(l => { l.checked = false; }); } } else { targetObj.lit.push(accId); // 同一活動唔可以同時出現喺 777 同 TER if (otherObj && Array.isArray(otherObj.lit)) { otherObj.lit = otherObj.lit.filter(id => id !== accId); if (subKey === 'cesares' && otherObj.lit.length === 0) { otherObj.expanded = false; otherObj.levels.forEach(l => { l.checked = false; }); } } // Cesares Fury 第一次點亮人頭：自動展開並預設勾選 LV1～LV5 if (subKey === 'cesares' && wasEmpty) { targetObj.expanded = true; targetObj.levels.forEach(l => { l.checked = true; }); } } } else if (scope === 'er') { const slotIdx = Number(subKey); const er = eventsState.personal.eternity; const slot = er.slots[slotIdx]; if (!slot) return;  const idx = slot.lit.indexOf(accId); if (idx >= 0) { slot.lit.splice(idx, 1); } else { // 同一帳戶喺 Eternity's Reach 5 個時段之間互斥 er.slots.forEach(s => { s.lit = s.lit.filter(id => id !== accId); }); slot.lit.push(accId); } }  evSaveState(); renderEventsView(); }  function evOnDragStart(event, scope, subKey, accId) { evDragPayload = { scope, subKey: String(subKey), accId }; if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', `${scope}:${subKey}:${accId}`);
+    const tomStr = `${tomDate.getUTCFullYear()}-${String(tomDate.getUTCMonth() + 1).padStart(2, '0')}-${String(tomDate.getUTCDate()).padStart(2, '0')}`;
+    if (hktTarget.dateStr === tomStr && (startDate.getTime() - now.getTime()) <= 24 * 3600 * 1000) {
+        return 'due-tomorrow';
+    }
+    return '';
+}
+
+function evGetAvatarSrc(accId) {
+    const p = typeof profiles !== 'undefined' ? profiles[accId] : null;
+    if (p && p.avatar) return p.avatar;
+    return typeof getBearFaceFile === 'function' ? getBearFaceFile(accId) : './assets/chara_face_1-1.png';
+}
+
+function evGetAccountLabel(accId) {
+    return typeof getDisplayAccountName === 'function' ? getDisplayAccountName(accId) : accId.toUpperCase();
+}
+
+// --- Firebase 與本地讀寫 ---
+function evMergeWithDefaults(raw) {
+    const def = evCreateDefaultState();
+    if (!raw || typeof raw !== 'object') return def;
+
+    EV_ALLIANCES.forEach(al => {
+        const srcAl = raw.alliances?.[al];
+        if (!srcAl) return;
+
+        ['bt', 'swordland', 'tac', 'viking'].forEach(key => {
+            if (srcAl[key]) {
+                def.alliances[al][key] = {
+                    ...def.alliances[al][key],
+                    ...srcAl[key],
+                    lit: Array.isArray(srcAl[key].lit) ? [...srcAl[key].lit] : []
+                };
+            }
+        });
+
+        if (srcAl.cesares) {
+            def.alliances[al].cesares.lit = Array.isArray(srcAl.cesares.lit) ? [...srcAl.cesares.lit] : [];
+            def.alliances[al].cesares.expanded = !!srcAl.cesares.expanded;
+            if (Array.isArray(srcAl.cesares.levels)) {
+                def.alliances[al].cesares.levels = def.alliances[al].cesares.levels.map((lvDef, idx) => {
+                    const srcLv = srcAl.cesares.levels[idx] || {};
+                    return { ...lvDef, ...srcLv, lv: idx + 1, checked: !!srcLv.checked };
+                });
+            }
+        }
+    });
+
+    const srcEr = raw.personal?.eternity;
+    if (srcEr) {
+        def.personal.eternity.date = srcEr.date || def.personal.eternity.date;
+        def.personal.eternity.tz = srcEr.tz || 'UTC';
+        def.personal.eternity.expanded = !!srcEr.expanded;
+        if (Array.isArray(srcEr.slots)) {
+            def.personal.eternity.slots = def.personal.eternity.slots.map((sDef, idx) => {
+                const srcS = srcEr.slots[idx] || {};
+                return {
+                    ...sDef,
+                    ...srcS,
+                    idx,
+                    lit: Array.isArray(srcS.lit) ? [...srcS.lit] : []
+                };
+            });
+        }
+    }
+
+    if (typeof raw.updatedAt === 'number') def.updatedAt = raw.updatedAt;
+    return def;
+}
+
+function evSaveState() {
+    eventsState.updatedAt = Date.now();
+    try {
+        localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(eventsState));
+    } catch (e) {}
+
+    if (typeof hasFirebase !== 'undefined' && hasFirebase && evDbRef) {
+        evDbRef.set(eventsState).catch(err => console.warn('Events Firebase 寫入失敗:', err));
+    }
+}
+
+function initEventsAlarm() {
+    if (isEvInitDone) return;
+    isEvInitDone = true;
+
+    try {
+        const raw = localStorage.getItem(EVENTS_STORAGE_KEY);
+        if (raw) eventsState = evMergeWithDefaults(JSON.parse(raw));
+    } catch (e) {}
+
+    if (typeof hasFirebase !== 'undefined' && hasFirebase && typeof db !== 'undefined' && db) {
+        evDbRef = db.ref(EVENTS_DB_PATH);
+        evDbRef.on('value', (snap) => {
+            const val = snap.val();
+            if (val && typeof val === 'object') {
+                eventsState = evMergeWithDefaults(val);
+                try {
+                    localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(eventsState));
+                } catch (e) {}
+                if (document.getElementById('eventsView')?.style.display === 'flex') {
+                    renderEventsView();
+                }
+            }
+        });
+    }
+}
+
+// --- 互動操作：人頭點亮 / 拖拉互斥 ---
+function evToggleAvatar(scope, subKey, accId) {
+    if (typeof ensureAudioContextUnlocked === 'function') ensureAudioContextUnlocked();
+
+    if (scope === '777' || scope === 'ter') {
+        const otherScope = scope === '777' ? 'ter' : '777';
+        const targetObj = eventsState.alliances[scope][subKey];
+        const otherObj = eventsState.alliances[otherScope][subKey];
+        if (!targetObj) return;
+
+        const wasEmpty = targetObj.lit.length === 0;
+        const idx = targetObj.lit.indexOf(accId);
+        if (idx >= 0) {
+            targetObj.lit.splice(idx, 1);
+            if (subKey === 'cesares' && targetObj.lit.length === 0) {
+                targetObj.expanded = false;
+                targetObj.levels.forEach(l => { l.checked = false; });
+            }
+        } else {
+            targetObj.lit.push(accId);
+            // 同一活動唔可以同時出現喺 777 同 TER
+            if (otherObj && Array.isArray(otherObj.lit)) {
+                otherObj.lit = otherObj.lit.filter(id => id !== accId);
+                if (subKey === 'cesares' && otherObj.lit.length === 0) {
+                    otherObj.expanded = false;
+                    otherObj.levels.forEach(l => { l.checked = false; });
+                }
+            }
+            // Cesares Fury 第一次點亮人頭：自動展開並預設勾選 LV1～LV5
+            if (subKey === 'cesares' && wasEmpty) {
+                targetObj.expanded = true;
+                targetObj.levels.forEach(l => { l.checked = true; });
+            }
+        }
+    } else if (scope === 'er') {
+        const slotIdx = Number(subKey);
+        const er = eventsState.personal.eternity;
+        const slot = er.slots[slotIdx];
+        if (!slot) return;
+
+        const idx = slot.lit.indexOf(accId);
+        if (idx >= 0) {
+            slot.lit.splice(idx, 1);
+        } else {
+            // 同一帳戶喺 Eternity's Reach 5 個時段之間互斥
+            er.slots.forEach(s => {
+                s.lit = s.lit.filter(id => id !== accId);
+            });
+            slot.lit.push(accId);
+        }
+    }
+
+    evSaveState();
+    renderEventsView();
+}
+
+function evOnDragStart(event, scope, subKey, accId) {
+    evDragPayload = { scope, subKey: String(subKey), accId };
+    if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', `${scope}:${subKey}:${accId}`);
     }
 }
 
@@ -347,13 +515,32 @@ function evCollectActiveEntries() {
                     key: 'cesares',
                     lvIdx: idx,
                     groupLabel: alLabel,
-                    title: `Cesares Fury LV${lvObj.lv}`, icon: EV_ALLIANCE_META.cesares.icon, durationMin: EV_ALLIANCE_META.cesares.durationMin, lit: cesLit, startDate, tz: lvObj.tz }); }); } });  // 個人活動：Eternity's Reach const er = eventsState.personal.eternity; er.slots.forEach((slot, idx) => { const lit = (slot.lit \vert{}\vert{} []).filter(id => accOrder.includes(id)); if (lit.length === 0) return; const startDate = evParseDateTime(er.date, slot.time, er.tz); if (!startDate) return; entries.push({ id: `er_slot_${idx}`,
+                    title: `Cesares Fury LV${lvObj.lv}`,
+                    icon: EV_ALLIANCE_META.cesares.icon,
+                    durationMin: EV_ALLIANCE_META.cesares.durationMin,
+                    lit: cesLit,
+                    startDate,
+                    tz: lvObj.tz
+                });
+            });
+        }
+    });
+
+    // 個人活動：Eternity's Reach
+    const er = eventsState.personal.eternity;
+    er.slots.forEach((slot, idx) => {
+        const lit = (slot.lit || []).filter(id => accOrder.includes(id));
+        if (lit.length === 0) return;
+        const startDate = evParseDateTime(er.date, slot.time, er.tz);
+        if (!startDate) return;
+        entries.push({
+            id: `er_slot_${idx}`,
             scope: 'er',
             key: 'eternity',
             slotIdx: idx,
             groupLabel: '個人活動',
             title: "Eternity's Reach",
-            icon: './assets/Eternity\'s Reach.png',
+            icon: "./assets/Eternity's Reach.png",
             durationMin: 60,
             lit,
             startDate,
@@ -381,18 +568,24 @@ function tickEventAlarms() {
         const diff = startMs - nowMs;
 
         // 即時更新畫面內倒數文字（不重繪輸入框）
-        const cdEl = document.getElementById(`ev_cd_${ent.id}`); if (cdEl) { if (diff > 0) { cdEl.className = 'ev-cd-chip'; cdEl.innerText = `還有 ${evFormatShortCountdown(diff)}`;
+        const cdEl = document.getElementById(`ev_cd_${ent.id}`);
+        if (cdEl) {
+            if (diff > 0) {
+                cdEl.className = 'ev-cd-chip';
+                cdEl.innerText = `還有 ${evFormatShortCountdown(diff)}`;
             } else if (nowMs < endMs) {
                 cdEl.className = 'ev-cd-chip running';
                 cdEl.innerText = '🔥 進行中';
             }
         }
-        const topCdEl = document.getElementById(`ev_top_cd_${ent.id}`); if (topCdEl) { topCdEl.innerText = diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中';
+        const topCdEl = document.getElementById(`ev_top_cd_${ent.id}`);
+        if (topCdEl) {
+            topCdEl.innerText = diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中';
         }
 
         const whoNames = ent.lit.map(id => evGetAccountLabel(id)).join('、');
         const hktInfo = evFormatPartsInTz(ent.startDate, 'HKT');
-        const timeHint = hktInfo ? `香港 ${hktInfo.shortDate}${hktInfo.timeStr}` : '';
+        const timeHint = hktInfo ? `香港 ${hktInfo.shortDate} ${hktInfo.timeStr}` : '';
 
         // 1) 開打前 5 分鐘響鬧
         if (diff > 0 && diff <= 5 * 60 * 1000) {
@@ -404,8 +597,27 @@ function tickEventAlarms() {
                         id: preKey,
                         accId: ent.lit[0],
                         category: 'event_alarm',
-                        title: `⚔️ 5分鐘後開打｜${ent.groupLabel}`, message: `【${ent.groupLabel} · ${whoNames}】5 分鐘後 ${ent.title}（${timeHint}）`, timestamp: nowMs, unread: true }, true); } } }  // 2) 準時 0 分鐘開打響鬧 if (diff <= 0 && diff > -10 * 60 * 1000) { const startKey = `ev_${ent.id}_start_${startMs}`; if (typeof triggeredEventKeys !== 'undefined' && !triggeredEventKeys.has(startKey)) { triggeredEventKeys.add(startKey); if (typeof pushNotificationEvent === 'function') { pushNotificationEvent({ id: startKey, accId: ent.lit[0], category: 'event_alarm', title: `🔥 活動開始｜${ent.groupLabel}`,
-                        message: `【${ent.groupLabel} ·${whoNames}】${ent.title} 開始了！（${timeHint}）`,
+                        title: `⚔️ 5分鐘後開打｜${ent.groupLabel}`,
+                        message: `【${ent.groupLabel} · ${whoNames}】5 分鐘後 ${ent.title}（${timeHint}）`,
+                        timestamp: nowMs,
+                        unread: true
+                    }, true);
+                }
+            }
+        }
+
+        // 2) 準時 0 分鐘開打響鬧
+        if (diff <= 0 && diff > -10 * 60 * 1000) {
+            const startKey = `ev_${ent.id}_start_${startMs}`;
+            if (typeof triggeredEventKeys !== 'undefined' && !triggeredEventKeys.has(startKey)) {
+                triggeredEventKeys.add(startKey);
+                if (typeof pushNotificationEvent === 'function') {
+                    pushNotificationEvent({
+                        id: startKey,
+                        accId: ent.lit[0],
+                        category: 'event_alarm',
+                        title: `🔥 活動開始｜${ent.groupLabel}`,
+                        message: `【${ent.groupLabel} · ${whoNames}】${ent.title} 開始了！（${timeHint}）`,
                         timestamp: nowMs,
                         unread: true
                     }, true);
@@ -522,7 +734,7 @@ function evRenderMetaLine(entryId, startDate, tz, litCount, now) {
     }
     const hkt = evFormatPartsInTz(startDate, 'HKT');
     const diff = startDate.getTime() - now.getTime();
-    const hktText = `🇭🇰 ${hkt.shortDate}(${hkt.weekday})${hkt.timeStr}`;
+    const hktText = `🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr}`;
     const cdHtml = diff > 0
         ? `<span class="ev-cd-chip" id="ev_cd_${entryId}">還有 ${evFormatShortCountdown(diff)}</span>`
         : `<span class="ev-cd-chip running" id="ev_cd_${entryId}">🔥 進行中</span>`;
@@ -597,11 +809,31 @@ function evRenderAllianceColumn(al, now) {
     const checkedLevels = ces.levels.filter(l => l.checked);
 
     let nextCesDate = null;
+    let nextCesLv = null;
     checkedLevels.forEach(l => {
         const dt = evParseDateTime(l.date, l.time, l.tz);
-        if (dt && (!nextCesDate || dt < nextCesDate)) nextCesDate = dt;
+        if (dt && (!nextCesDate || dt < nextCesDate)) {
+            nextCesDate = dt;
+            nextCesLv = l;
+        }
     });
     const cesDueClass = (cesHasLit && nextCesDate) ? evGetDueClass(nextCesDate, now) : '';
+
+    let cesMetaHtml = '';
+    if (!cesHasLit) {
+        cesMetaHtml = `<span>點亮人頭展開 LV1–LV5</span><span class="ev-cd-chip idle">未啟用</span>`;
+    } else if (checkedLevels.length === 0) {
+        cesMetaHtml = `<span>請展開並勾選挑戰層數</span><span class="ev-cd-chip idle">待勾選</span>`;
+    } else if (!nextCesDate) {
+        cesMetaHtml = `<span>請設定已勾選層數時間</span><span class="ev-cd-chip idle">待設定</span>`;
+    } else {
+        const hkt = evFormatPartsInTz(nextCesDate, 'HKT');
+        const diff = nextCesDate.getTime() - now.getTime();
+        cesMetaHtml = `
+            <span>LV${nextCesLv.lv} · 🇭🇰 ${hkt.shortDate} ${hkt.timeStr}</span>
+            <span class="ev-cd-chip ${diff <= 0 ? 'running' : ''}">${diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中'}</span>
+        `;
+    }
 
     const cesDrawerHtml = ces.expanded ? `
         <div class="ev-drawer">
@@ -641,4 +873,192 @@ function evRenderAllianceColumn(al, now) {
                 <button type="button" class="ev-icon-btn" title="Cesares Fury（點擊展開 / 收起 LV1–LV5）"
                     onclick="evToggleExpand('${al}', 'cesares')">
                     <img src="${EV_ALLIANCE_META.cesares.icon}" alt="Cesares Fury">
-                    <span class="ev-icon-corner-badge ${checkedLevels.length === 0 ? 'muted' : ''}">${checkedLevels.length
+                    <span class="ev-icon-corner-badge ${checkedLevels.length === 0 ? 'muted' : ''}">${checkedLevels.length}</span>
+                </button>
+                <div class="ev-center-inputs">
+                    <div class="ev-datetime-line" style="justify-content:space-between;">
+                        <span style="font-size:12.5px; font-weight:800; color:var(--cocoa);">Cesares Fury</span>
+                        <button type="button" class="ev-expand-btn" onclick="evToggleExpand('${al}', 'cesares')">
+                            ${ces.expanded ? '收起 ▲' : `展開 LV1–5 (${checkedLevels.length}) ▼`}
+                        </button>
+                    </div>
+                    <div class="ev-meta-line">
+                        ${cesMetaHtml}
+                    </div>
+                </div>
+                ${evRenderAvatarButtons(al, 'cesares', cesLit)}
+            </div>
+            ${cesDrawerHtml}
+        </div>
+    `;
+
+    const litCount = ['bt', 'swordland', 'tac', 'viking'].reduce((n, k) => n + ((block[k].lit || []).length > 0 ? 1 : 0), 0) + (cesHasLit ? 1 : 0);
+
+    return `
+        <div class="ev-column col-${al}">
+            <div class="ev-col-header">
+                <span class="ev-col-title">🏰 [${alLabel}] 聯盟活動</span>
+                <span class="ev-col-badge">${litCount} 項啟用</span>
+            </div>
+            ${renderSimpleCard('bt')}
+            ${cesaresCardHtml}
+            ${renderSimpleCard('swordland')}
+            ${renderSimpleCard('tac')}
+            ${renderSimpleCard('viking')}
+        </div>
+    `;
+}
+
+function evRenderPersonalColumn(now) {
+    const er = eventsState.personal.eternity;
+    let totalLitSlots = 0;
+    let nextErDate = null;
+
+    er.slots.forEach(slot => {
+        const lit = slot.lit || [];
+        if (lit.length > 0) {
+            totalLitSlots++;
+            const dt = evParseDateTime(er.date, slot.time, er.tz);
+            if (dt && (!nextErDate || dt < nextErDate)) nextErDate = dt;
+        }
+    });
+
+    const erDueClass = (totalLitSlots > 0 && nextErDate) ? evGetDueClass(nextErDate, now) : '';
+
+    let erMetaHtml = '';
+    if (totalLitSlots === 0) {
+        erMetaHtml = `<span>展開後為各帳戶選擇時段</span><span class="ev-cd-chip idle">未啟用</span>`;
+    } else if (!nextErDate) {
+        erMetaHtml = `<span>請設定活動日期</span><span class="ev-cd-chip idle">待設定</span>`;
+    } else {
+        const hkt = evFormatPartsInTz(nextErDate, 'HKT');
+        const diff = nextErDate.getTime() - now.getTime();
+        erMetaHtml = `
+            <span>最近 🇭🇰 ${hkt.shortDate} ${hkt.timeStr}</span>
+            <span class="ev-cd-chip ${diff <= 0 ? 'running' : ''}">${diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中'}</span>
+        `;
+    }
+
+    const slotsDrawerHtml = er.expanded ? `
+        <div class="ev-drawer">
+            ${er.slots.map((slot, idx) => {
+                const slotLit = slot.lit || [];
+                const hasLit = slotLit.length > 0;
+                const slotDate = evParseDateTime(er.date, slot.time, er.tz);
+                const hktSlot = slotDate ? evFormatPartsInTz(slotDate, 'HKT') : null;
+                const diff = slotDate ? (slotDate.getTime() - now.getTime()) : 0;
+
+                return `
+                    <div class="ev-er-slot-row ${hasLit ? 'has-lit' : ''}"
+                        ondragover="evOnDragOver(event, this.querySelector('.ev-avatar-zone'))"
+                        ondragleave="evOnDragLeave(this.querySelector('.ev-avatar-zone'))"
+                        ondrop="evOnDrop(event, 'er', '${idx}', this.querySelector('.ev-avatar-zone'))">
+                        <div class="ev-er-slot-left">
+                            <div class="ev-er-slot-top">
+                                <input type="time" class="ev-time-input" value="${slot.time || ''}"
+                                    onchange="evUpdateField('er', 'eternity', 'time', this.value, ${idx})">
+                                ${hktSlot ? `<span style="font-size:11px; color:#365B96; font-weight:700;">🇭🇰 ${hktSlot.timeStr}</span>` : ''}
+                            </div>
+                            ${(hasLit && slotDate)
+                                ? `<span class="ev-cd-chip ${diff <= 0 ? 'running' : ''}" id="ev_cd_er_slot_${idx}">${diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中'}</span>`
+                                : `<span style="font-size:10.5px; color:#7A92BA;">佔位時段 ${idx + 1}</span>`}
+                        </div>
+                        ${evRenderAvatarButtons('er', idx, slotLit)}
+                    </div>
+                `;
+            }).join('')}
+        </div>
+    ` : '';
+
+    return `
+        <div class="ev-column col-personal">
+            <div class="ev-col-header">
+                <span class="ev-col-title">✨ 個人活動</span>
+                <span class="ev-col-badge">${totalLitSlots} 個時段啟用</span>
+            </div>
+            <div class="ev-card ${totalLitSlots > 0 ? 'has-lit' : ''} ${erDueClass}">
+                <div class="ev-card-main-row">
+                    <button type="button" class="ev-icon-btn" title="Eternity's Reach（點擊展開 / 收起 5 個時段）"
+                        onclick="evToggleExpand('er', 'eternity')">
+                        <img src="./assets/Eternity's Reach.png" alt="Eternity's Reach">
+                        <span class="ev-icon-corner-badge ${totalLitSlots === 0 ? 'muted' : ''}">${totalLitSlots}</span>
+                    </button>
+                    <div class="ev-center-inputs">
+                        <div class="ev-datetime-line">
+                            <input type="date" class="ev-date-input" value="${er.date || ''}"
+                                onchange="evUpdateField('er', 'eternity', 'date', this.value)">
+                            <button type="button" class="ev-tz-btn ${er.tz === 'HKT' ? 'hkt' : 'utc'}"
+                                onclick="evToggleTz('er', 'eternity')">${er.tz}</button>
+                            <button type="button" class="ev-expand-btn" onclick="evToggleExpand('er', 'eternity')">
+                                ${er.expanded ? '收起 ▲' : '5 個時段 ▼'}
+                            </button>
+                        </div>
+                        <div class="ev-meta-line">
+                            ${erMetaHtml}
+                        </div>
+                    </div>
+                </div>
+                ${slotsDrawerHtml}
+            </div>
+        </div>
+    `;
+}
+
+function evRenderUpcomingBar(now) {
+    const entries = evCollectActiveEntries();
+    const nowMs = now.getTime();
+    const visible = entries.slice(0, 6);
+
+    const pillsHtml = visible.length === 0
+        ? `<div style="font-size:12px; color:var(--cocoa-light);">暫未點亮任何活動人頭。點擊各活動右側頭像（或直接拖拉過去對面聯盟）即可啟用倒數同響鬧。</div>`
+        : visible.map(ent => {
+            const diff = ent.startDate.getTime() - nowMs;
+            const isUrgent = diff > 0 && diff <= 30 * 60 * 1000;
+            const isRunning = diff <= 0;
+            const hkt = evFormatPartsInTz(ent.startDate, 'HKT');
+            const avsHtml = ent.lit.map(id => `<img class="ev-upcoming-mini-av" src="${evGetAvatarSrc(id)}" alt="${evGetAccountLabel(id)}">`).join('');
+
+            return `
+                <div class="ev-upcoming-pill ${isRunning ? 'active-now' : (isUrgent ? 'urgent' : '')}">
+                    <img class="ev-upcoming-icon" src="${ent.icon}" alt="">
+                    <div class="ev-upcoming-text">
+                        <span style="font-weight:800;">[${ent.groupLabel}] ${ent.title}</span>
+                        <span style="font-size:11px; color:var(--cocoa-light);">
+                            🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr} ·
+                            <strong id="ev_top_cd_${ent.id}" style="color:${isRunning ? '#B43C00' : 'var(--cocoa)'};">
+                                ${isRunning ? '🔥 進行中' : `還有 ${evFormatShortCountdown(diff)}`}
+                            </strong>
+                        </span>
+                    </div>
+                    <div class="ev-upcoming-avatars">${avsHtml}</div>
+                </div>
+            `;
+        }).join('');
+
+    return `
+        <div class="ev-upcoming-bar">
+            <div class="ev-upcoming-header">
+                <span>🔔 即將開打日程（已亮燈 ${entries.length} 項）</span>
+                <span class="ev-upcoming-hint">開打前 5 分鐘 & 準時 0 分鐘響鬧 · 完場自動跳下輪</span>
+            </div>
+            <div class="ev-upcoming-list">
+                ${pillsHtml}
+            </div>
+        </div>
+    `;
+}
+
+function renderEventsView() {
+    const container = document.getElementById('eventsView');
+    if (!container) return;
+
+    const now = typeof getAccurateNow === 'function' ? getAccurateNow() : new Date();
+    container.innerHTML = `
+        ${evRenderUpcomingBar(now)}
+        <div class="events-grid">
+            ${evRenderAllianceColumn('777', now)}
+            ${evRenderAllianceColumn('ter', now)}
+            ${evRenderPersonalColumn(now)}
+        </div>
+    `;
+}
