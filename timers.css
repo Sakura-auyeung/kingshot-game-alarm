@@ -667,3 +667,74 @@ select:disabled {
         gap: 16px;
     }
 }
+
+/* 職位預約框：螢光筆日期／倒數 ＋ 黃色迷你花花時間 */
+.job-hl-mark,
+.job-hl-countdown {
+    display: inline-block;
+    padding: 0 4px;
+    font-weight: 800;
+    color: var(--cocoa);
+    background: linear-gradient(180deg, transparent 36%, #FFF078 36%, #FFE352 94%, transparent 94%);
+    border-radius: 3px;
+}
+
+.job-hl-countdown {
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+}
+
+.job-hl-countdown.cooldown {
+    color: #A62626;
+    background: linear-gradient(180deg, transparent 36%, #FFD6D6 36%, #FFBABA 94%, transparent 94%);
+}
+
+.job-front-hint {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 2px;
+    min-width: 0;
+}
+
+.job-pipe {
+    color: #C7B29B;
+    font-weight: 700;
+    margin: 0 2px;
+    flex-shrink: 0;
+}
+
+.job-q-list {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.job-q-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+}
+
+.flower-seq-badge.mini {
+    width: 20px;
+    height: 20px;
+    font-size: 10.5px;
+    flex-shrink: 0;
+}
+
+.job-q-time {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--cocoa);
+    font-variant-numeric: tabular-nums;
+}
+
+.job-conflict-inline {
+    color: #B42318;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
