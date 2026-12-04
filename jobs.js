@@ -504,11 +504,15 @@ function normalizeAllJobsConsistency() {
 function formatJobCountdownShort(ms) {
     if (ms <= 0) return '00:00';
     const totalSec = Math.floor(ms / 1000);
-    const totalHours = Math.floor(totalSec / 3600);
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
     const s = totalSec % 60;
-    if (totalHours > 0) {
-        return `${formatPad(totalHours)}:${formatPad(m)}:${formatPad(s)}`;
+    if (d > 0) {
+        return `${d}天 ${formatPad(h)}:${formatPad(m)}:${formatPad(s)}`;
+    }
+    if (h > 0) {
+        return `${formatPad(h)}:${formatPad(m)}:${formatPad(s)}`;
     }
     return `${formatPad(m)}:${formatPad(s)}`;
 }
@@ -543,14 +547,14 @@ function renderJobSummaryBox(accId) {
 
         let dueBorderClass = '';
         let pillHtml = `<span class="status-pill none">未預約</span>`;
-        let dateBadgeText = `<span class="job-hl-mark">尚未設定</span>`;
+        let dateBadgeText = '尚未設定';
         const queueHtml = buildFrontQueueFlowerHtml(accId, type, jTime);
         let bottomLeftHtml = queueHtml;
         let hintConflictClass = '';
 
         if (jDate && !isNaN(jDate.getTime())) {
             dueBorderClass = getDueBorderClass(jDate);
-            dateBadgeText = `${getDayTagHtml(jDate)}<span class="job-hl-mark">${formatMonthDayOnly(jDate)}</span>`;
+            dateBadgeText = `${getDayTagHtml(jDate)}${formatMonthDayOnly(jDate)}`;
             const diffMs = jDate.getTime() - now.getTime();
             const hasQueueHints = getActiveJobQueueHints(accId, type).length > 0;
 
@@ -561,17 +565,18 @@ function renderJobSummaryBox(accId) {
                     ? `<span class="job-hl-countdown cooldown">冷卻中</span><span class="job-pipe">｜</span>${queueHtml}`
                     : `同職位冷卻中（不可重申）`;
             } else if (diffMs > 0) {
-                const cdSpan = `<span class="job-hl-countdown" id="front_job_cd_${accId}_${type}">${formatJobCountdownShort(diffMs)}</span>`;
-                if (hasConflict && !jConf) {
+                if (jConf) {
+                    const cdSpan = `<span class="job-hl-countdown" id="front_job_cd_${accId}_${type}">${formatJobCountdownShort(diffMs)}</span>`;
+                    pillHtml = `<button type="button" class="status-pill confirmed clickable" title="點擊解除鎖定後才能修改時間" onclick="toggleJobConfirm('${accId}','${type}')">✔ 已確認</button>`;
+                    bottomLeftHtml = `${cdSpan}<span class="job-pipe">｜</span>${queueHtml}`;
+                } else if (hasConflict) {
                     const whoText = formatConflictNamesChinese(conflicts);
                     pillHtml = `<button type="button" class="status-pill conflict clickable" title="點擊處理相撞時段" onclick="handleConflictPillClick('${accId}','${type}')">⚠️ 相撞了</button>`;
-                    bottomLeftHtml = `${cdSpan}<span class="job-pipe">｜</span><span class="job-conflict-inline">⚠️ 與 ${whoText} 相撞</span>`;
+                    bottomLeftHtml = `<span class="job-conflict-inline">⚠️ 與 ${whoText} 相撞</span>`;
                     hintConflictClass = 'conflict-warn';
                 } else {
-                    pillHtml = jConf
-                        ? `<button type="button" class="status-pill confirmed clickable" title="點擊解除鎖定後才能修改時間" onclick="toggleJobConfirm('${accId}','${type}')">✔ 已確認</button>`
-                        : `<button type="button" class="status-pill pending clickable" title="點擊直接確認並鎖定預約" onclick="toggleJobConfirm('${accId}','${type}')">⏳ 待確認</button>`;
-                    bottomLeftHtml = `${cdSpan}<span class="job-pipe">｜</span>${queueHtml}`;
+                    pillHtml = `<button type="button" class="status-pill pending clickable" title="點擊直接確認並鎖定預約" onclick="toggleJobConfirm('${accId}','${type}')">⏳ 待確認</button>`;
+                    bottomLeftHtml = queueHtml;
                 }
             } else {
                 pillHtml = `<span class="status-pill none">已解鎖</span>`;
