@@ -135,6 +135,7 @@ let splashStartTime = 0;
 let isFirebaseFirstLoaded = false;
 let isSplashHidden = false;
 let hasAutoSyncedProfilesOnLoad = false;
+let autoSyncPollTimer = null;
 
 // 判斷目前是否處於「等待雲端同步」保護期（防止舊快取搶先結算或回寫覆蓋雲端）
 function isCloudSyncProtected() {
@@ -349,16 +350,25 @@ function syncProfilesFromKingshotAccounts(ksAccounts, shouldSave = true) {
     return anyUpdated;
 }
 
-// 開網頁時自動經 Tampermonkey 靜默拉取 kingshot.net 最新資料
+// 開網頁時自動經 Tampermonkey 靜默刷新並拉取 kingshot.net 最新資料
 function triggerAutoKingshotSyncOnOpen() {
-    if (hasAutoSyncedProfilesOnLoad) return;
-    if (typeof gcRequestSync !== 'function' || !window.__KS_SYNC_TM_READY__) return;
+    if (hasAutoSyncedProfilesOnLoad) return true;
+    if (typeof gcRequestSync !== 'function' || !window.__KS_SYNC_TM_READY__) return false;
     hasAutoSyncedProfilesOnLoad = true;
+    if (autoSyncPollTimer) {
+        clearInterval(autoSyncPollTimer);
+        autoSyncPollTimer = null;
+    }
     gcRequestSync({ silent: true });
+    return true;
 }
 
 window.addEventListener('ks-tm-ready', () => {
     triggerAutoKingshotSyncOnOpen();
+});
+
+window.addEventListener('load', () => {
+    setTimeout(triggerAutoKingshotSyncOnOpen, 250);
 });
 
 async function fetchAllProfiles() {
@@ -366,15 +376,18 @@ async function fetchAllProfiles() {
         syncProfilesFromKingshotAccounts(gcState.accounts, false);
     }
 
-    if (window.__KS_SYNC_TM_READY__) {
-        triggerAutoKingshotSyncOnOpen();
-    } else {
-        setTimeout(() => {
-            if (window.__KS_SYNC_TM_READY__ && !hasAutoSyncedProfilesOnLoad) {
-                triggerAutoKingshotSyncOnOpen();
-            }
-        }, 1200);
-    }
+    if (triggerAutoKingshotSyncOnOpen()) return;
+
+    // 每 300ms 檢查一次 Tampermonkey 是否就緒（最多等 15 秒，避免 Tesseract/Firebase 拖遲錯過）
+    let tries = 0;
+    if (autoSyncPollTimer) clearInterval(autoSyncPollTimer);
+    autoSyncPollTimer = setInterval(() => {
+        tries++;
+        if (triggerAutoKingshotSyncOnOpen() || tries >= 50) {
+            clearInterval(autoSyncPollTimer);
+            autoSyncPollTimer = null;
+        }
+    }, 300);
 }
 
 let editingProfileAccId = null;
