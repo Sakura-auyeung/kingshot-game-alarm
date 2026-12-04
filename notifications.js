@@ -100,20 +100,18 @@ function sendDesktopNotification(title, body, tagId = '') {
                 silent: true
             });
             activeSystemNotifications.push(n);
+
+            // 喺 Windows 關閉通知時直接停止響鈴，無須彈待辦清單
             n.onclose = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
-            };
-            n.onclick = () => {
-                window.focus();
                 stopRinging();
-                const navDrop = document.getElementById('navDropdown');
-                if (navDrop) navDrop.classList.remove('open');
-                const bellDrop = document.getElementById('notifDropdown');
-                if (bellDrop) {
-                    bellDrop.classList.add('open');
-                    renderBellUI(true);
-                }
+            };
+
+            // 點擊 Windows 通知亦直接停止響鈴並關閉通知，唔再夾硬彈待辦清單
+            n.onclick = () => {
+                stopRinging();
+                try { window.focus(); } catch (e) {}
                 n.close();
             };
         } catch (e) {}
@@ -129,7 +127,6 @@ function sendDesktopNotification(title, body, tagId = '') {
 
 function testAlarm() {
     ensureAudioContextUnlocked();
-    playSingleChime();
     const nowMs = getAccurateNow().getTime();
     const msg = `【測試】 [${getDisplayAccountName('z')}] 士兵訓練 已完成！`;
     const evObj = {
@@ -141,10 +138,9 @@ function testAlarm() {
         timestamp: nowMs,
         unread: true
     };
-    sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒', msg, evObj.id);
     pushNotificationEvent(evObj, false);
-    const drop = document.getElementById('notifDropdown');
-    if (drop) drop.classList.add('open');
+    startRinging();
+    sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒（喺 Windows 關閉即停響）', msg, evObj.id);
 }
 
 // 待辦清單 & 提醒紀錄系統（本機 + Firebase 雲端即時雙向同步）
@@ -226,7 +222,8 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
 
     if (shouldAlert) {
         startRinging();
-        sendDesktopNotification('⏰ 遊戲鬧鐘提醒', eventObj.message, eventObj.id);
+        const titleText = eventObj.title || (eventObj.category === 'event_alarm' ? '⚔️ 活動鬧鐘提醒' : '⏰ 遊戲鬧鐘提醒');
+        sendDesktopNotification(titleText, eventObj.message, eventObj.id);
     }
 }
 
@@ -240,7 +237,7 @@ function toggleBellDropdown(event) {
     if (drop) {
         drop.classList.toggle('open');
         if (drop.classList.contains('open')) {
-            stopRinging();
+            // 唔再單靠打開待辦清單就停止響鈴，保留響鈴直到喺 Windows 通知關閉或將待辦標記完成
             renderBellUI(true);
         }
     }
@@ -280,6 +277,7 @@ function formatRelativeAgo(timestampMs) {
 }
 
 function getCategoryEmoji(category, message = '') {
+    if (category === 'event_alarm') return '🏆';
     if (category === 'job_soldier' || category === 'job_tech' || category === 'cooldown_soldier' || category === 'cooldown_tech' || message.includes('職位')) return '🏛️';
     if (category === 'soldiers') return '⚔️';
     if (category === 'tech') return '🔬';
@@ -457,7 +455,6 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
     };
 
     if (typeof setJobTime === 'function') {
-        // 先收起待辦選單，確保若有跨帳號撞期警示彈窗時不會被遮擋
         const drop = document.getElementById('notifDropdown');
         if (drop) drop.classList.remove('open');
         setJobTime(accId, jType, timeStr, true, markTodoComplete);
@@ -512,7 +509,7 @@ function renderBellUI(forceRebuild = false) {
             ? `'${escapeAttr(String(item.itemId))}'`
             : 'null';
         const bigEmoji = getCategoryEmoji(item.category, item.message);
-        const cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+        const cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️|🏆)\s*/g, ' ').replace(/\s+/g, ' ').trim();
         let renewControlHtml = '';
 
         if (item.unread && accId && ['soldiers', 'tech', 'master', 'sunlight'].includes(item.category)) {
