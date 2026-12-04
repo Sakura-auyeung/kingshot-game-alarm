@@ -63,7 +63,8 @@ function gcFormatLevel(level, tgFallback, tierLabel) {
         const sub = diff % 5;
         return sub > 0 ? `TG${tg}-${sub}` : `TG${tg}`;
     }
-    if (tgFallback) return `TG${tgFallback}`; return lv > 0 ? `Lv.${lv}` : 'TG';
+    if (tgFallback) return `TG${tgFallback}`;
+    return lv > 0 ? `Lv.${lv}` : 'TG';
 }
 
 function gcFormatShortPower(num) {
@@ -335,7 +336,27 @@ function gcParseK1177Intelligence(rawJson) {
                 tg: m.tg || m.TG || null,
                 tc: m.tc || m.townCenter || m.level || null,
                 tier: m.tier || '',
-                levelLabel: m.tier || (m.tg ? `TG${m.tg}` : (m.tc ? gcFormatLevel(m.tc) : '')), avatar: m.avatar \vert{}\vert{} m.profilePhoto \vert{}\vert{} m.avatarUrl \vert{}\vert{} '' })) .filter(m => m.name); }  const list = Array.isArray(root) ? root : (root.alliances \vert{}\vert{} []); if (Array.isArray(list)) { const terAlliance = list.find(a => { const tag = String(a?.tag \vert{}\vert{} a?.abbr \vert{}\vert{} a?.shortName \vert{}\vert{} a?.alliance \vert{}\vert{} '').trim().toUpperCase(); const fullName = String(a?.name \vert{}\vert{} '').trim().toLowerCase(); return tag === 'TER' \vert{}\vert{} fullName === 'edgerunners'; }); const terMembers = terAlliance?.members \vert{}\vert{} terAlliance?.players \vert{}\vert{} terAlliance?.roster \vert{}\vert{} []; return (terMembers \vert{}\vert{} []).map(m => ({ name: String(m.name \vert{}\vert{} m.nickname \vert{}\vert{} '').trim(), power: Number(m.power \vert{}\vert{} 0), tg: m.tg \vert{}\vert{} m.TG \vert{}\vert{} null, tc: m.tc \vert{}\vert{} m.townCenter \vert{}\vert{} m.level \vert{}\vert{} null, tier: m.tier \vert{}\vert{} '', levelLabel: m.tier \vert{}\vert{} (m.tg ? `TG${m.tg}` : (m.tc ? gcFormatLevel(m.tc) : '')),
+                levelLabel: m.tier || (m.tg ? `TG${m.tg}` : (m.tc ? gcFormatLevel(m.tc) : '')),
+                avatar: m.avatar || m.profilePhoto || m.avatarUrl || ''
+            }))
+            .filter(m => m.name);
+    }
+
+    const list = Array.isArray(root) ? root : (root.alliances || []);
+    if (Array.isArray(list)) {
+        const terAlliance = list.find(a => {
+            const tag = String(a?.tag || a?.abbr || a?.shortName || a?.alliance || '').trim().toUpperCase();
+            const fullName = String(a?.name || '').trim().toLowerCase();
+            return tag === 'TER' || fullName === 'edgerunners';
+        });
+        const terMembers = terAlliance?.members || terAlliance?.players || terAlliance?.roster || [];
+        return (terMembers || []).map(m => ({
+            name: String(m.name || m.nickname || '').trim(),
+            power: Number(m.power || 0),
+            tg: m.tg || m.TG || null,
+            tc: m.tc || m.townCenter || m.level || null,
+            tier: m.tier || '',
+            levelLabel: m.tier || (m.tg ? `TG${m.tg}` : (m.tc ? gcFormatLevel(m.tc) : '')),
             avatar: m.avatar || m.profilePhoto || m.avatarUrl || ''
         })).filter(m => m.name);
     }
@@ -508,4 +529,543 @@ function renderGiftcodeView() {
         const isSel = selectedSet.has(acc.playerId);
         const lvLabel = gcFormatLevel(acc.level);
         return `
-            <div class="gc-card
+            <div class="gc-card ${isSel ? 'selected' : ''}" onclick="gcToggleSelect('${acc.playerId}')">
+                <span class="gc-check-pill">✓</span>
+                ${gcRenderAvatarHtml(acc.avatar, acc.name, 'gc-avatar-box')}
+                <div class="gc-card-info">
+                    <div class="gc-card-name-row">
+                        <span class="gc-card-name" title="${gcEscapeHtml(acc.name)}">${gcEscapeHtml(acc.name)}</span>
+                        ${acc.isPrimary ? '<span class="gc-default-pill">Default</span>' : ''}
+                    </div>
+                    <div class="gc-card-meta-line">#${acc.playerId} · Kingdom ${acc.kingdom || 1177}</div>
+                    <div class="gc-card-stats-line">
+                        <span class="gc-mini-tag tg">${lvLabel}</span>
+                        <span class="gc-mini-tag power">${gcFormatShortPower(acc.power)}</span>
+                        ${acc.allianceAbbr ? `<span class="gc-mini-tag alliance">[${gcEscapeHtml(acc.allianceAbbr)}]</span>` : ''}
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    const chunks = [];
+    for (let i = 0; i < terRanking.length; i += 10) {
+        chunks.push(terRanking.slice(i, i + 10));
+    }
+
+    const rankingHtml = chunks.length === 0
+        ? `<div class="gc-empty-box">未有 TER 戰力榜資料，請點擊右上角「同步」</div>`
+        : chunks.map((col, colIdx) => {
+            const startRank = colIdx * 10 + 1;
+            const endRank = startRank + col.length - 1;
+            const rowsHtml = col.map((m, rowIdx) => {
+                const rank = startRank + rowIdx;
+                const rankClass = rank <= 3 ? `rank-${rank}` : '';
+                const isSel = m.hasId && selectedSet.has(m.playerId);
+                const clickAttr = m.hasId ? `onclick="gcToggleSelect('${m.playerId}')"` : '';
+                return `
+                    <div class="gc-rank-row ${rankClass} ${isSel ? 'selected' : ''} ${!m.hasId ? 'no-id' : ''}" ${clickAttr}>
+                        ${m.hasId
+                            ? `<span class="gc-row-check">✓</span>`
+                            : `<span class="gc-noid-badge" title="未喺 kingshot.net 綁定 ID">無ID</span>`}
+                        <span class="gc-rank-num">${rank}</span>
+                        ${gcRenderAvatarHtml(m.avatar, m.name, 'gc-rank-avatar')}
+                        <span class="gc-rank-name" title="${gcEscapeHtml(m.name)}">${gcEscapeHtml(m.name)}</span>
+                        <span class="gc-rank-power">${gcFormatFullPower(m.power)}</span>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="gc-rank-col">
+                    <div class="gc-rank-col-head">
+                        <span>第 ${startRank} – ${endRank} 名</span>
+                        <span>戰力</span>
+                    </div>
+                    ${rowsHtml}
+                </div>
+            `;
+        }).join('');
+
+    // 用於顯示玩家現時頭像 ICON（唔記換頭像記錄，只取最新頭像顯示）
+    const avatarByPid = new Map();
+    (gcState.accounts || []).forEach(a => {
+        if (a.playerId && a.avatar) avatarByPid.set(String(a.playerId), a.avatar);
+    });
+    terRanking.forEach(m => {
+        if (m.playerId && m.avatar) avatarByPid.set(String(m.playerId), m.avatar);
+    });
+
+    // 合併「已保留嘅改名記錄」同「今次即時比對發現嘅改名」（同一人歸為 1 格，顯示最新名＋曾用名＋現時 ICON）
+    const savedList = gcNormalizeRenameHistory(gcState.renameHistory);
+    const displayRenames = savedList.map((item, idx) => ({
+        playerId: item.playerId,
+        currentName: item.currentName,
+        pastNames: [...(item.pastNames || [])],
+        avatar: avatarByPid.get(String(item.playerId)) || '',
+        reason: item.reason || '名稱變更',
+        updatedAt: item.updatedAt || null,
+        historyIdx: idx
+    }));
+
+    renamed.forEach(r => {
+        const pid = String(r.playerId || '');
+        const existing = displayRenames.find(d => String(d.playerId) === pid);
+        if (existing) {
+            if (!existing.avatar && r.avatar) existing.avatar = r.avatar;
+            if (gcNormName(existing.currentName) !== gcNormName(r.newName)) {
+                const prevCurr = existing.currentName;
+                if (!existing.pastNames.some(p => gcNormName(p) === gcNormName(prevCurr))) {
+                    existing.pastNames.push(prevCurr);
+                }
+                if (r.oldName && gcNormName(r.oldName) !== gcNormName(r.newName) && !existing.pastNames.some(p => gcNormName(p) === gcNormName(r.oldName))) {
+                    existing.pastNames.push(r.oldName);
+                }
+                existing.currentName = r.newName;
+                existing.reason = r.reason || existing.reason;
+            }
+        } else {
+            displayRenames.unshift({
+                playerId: pid,
+                currentName: r.newName,
+                pastNames: [r.oldName],
+                avatar: r.avatar || avatarByPid.get(pid) || '',
+                reason: r.reason || '頭像／戰力吻合',
+                updatedAt: null,
+                historyIdx: -1
+            });
+        }
+    });
+
+    const renderRenameBoxHtml = () => {
+        if (displayRenames.length === 0) return '';
+        return `
+            <div class="gc-diff-box renamed">
+                <div class="gc-diff-box-title">
+                    <span>✏️ 改名記錄（共 ${displayRenames.length} 人）</span>
+                    ${savedList.length > 0 ? `<button type="button" class="gc-btn-copy-mini" onclick="gcClearRenameHistory()">清空記錄</button>` : ''}
+                </div>
+                ${displayRenames.map(r => `
+                    <div class="gc-diff-item">
+                        ${gcRenderAvatarHtml(r.avatar, r.currentName, 'gc-rank-avatar')}
+                        <div class="gc-diff-item-text">
+                            <div><strong>${gcEscapeHtml(r.currentName)}</strong> <span style="color:var(--cocoa-light);font-size:11.5px;">#${gcEscapeHtml(r.playerId)}</span></div>
+                            <div style="color:#7A5C4D;margin-top:2px;">曾用名：${r.pastNames.map(p => gcEscapeHtml(p)).join(' ➔ ')}</div>
+                            <div style="color:var(--cocoa-light);font-size:11px;margin-top:1px;">${gcEscapeHtml(r.reason)}${r.updatedAt ? ` · ${gcFormatCompactTime(r.updatedAt)}` : ''}</div>
+                        </div>
+                        ${r.historyIdx >= 0 ? `<button type="button" class="gc-btn-copy-mini" title="刪除此記錄" onclick="gcDeleteRenameRecord(${r.historyIdx})">✕</button>` : ''}
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    };
+
+    let diffHtml = '';
+    if (gcState.k1177Ter.length === 0) {
+        diffHtml = `<div class="gc-empty-box">未同步 k1177ks 全盟名單，撳右上角「同步」就會自動核對新人、改名同退盟成員。</div>`;
+        if (displayRenames.length > 0) {
+            diffHtml += `<div class="gc-diff-groups" style="margin-top:12px;">${renderRenameBoxHtml()}</div>`;
+        }
+    } else if (newcomers.length === 0 && leftTer.length === 0) {
+        diffHtml = `<div class="gc-diff-ok">✅ TER 名單同 kingshot.net 完全同步（共 ${terRanking.length} 人），目前冇待抓 ID 新人或退盟成員！</div>`;
+        if (displayRenames.length > 0) {
+            diffHtml += `<div class="gc-diff-groups" style="margin-top:12px;">${renderRenameBoxHtml()}</div>`;
+        }
+    } else {
+        diffHtml = `<div class="gc-diff-groups">`;
+
+        if (newcomers.length > 0) {
+            diffHtml += `
+                <div class="gc-diff-box newcomer">
+                    <div class="gc-diff-box-title">
+                        <span>🆕 新加入 TER（請去遊戲抓 ID）</span>
+                        <span>${newcomers.length} 人</span>
+                    </div>
+                    ${newcomers.map(n => `
+                        <div class="gc-diff-item">
+                            ${gcRenderAvatarHtml(n.avatar, n.name, 'gc-rank-avatar')}
+                            <div class="gc-diff-item-text">
+                                <div>${gcEscapeHtml(n.name)} <span style="color:#9C5A00;">${gcEscapeHtml(n.levelLabel)}</span></div>
+                                <div style="color:var(--cocoa-light);">戰力：${gcFormatFullPower(n.power)}</div>
+                            </div>
+                            <button type="button" class="gc-btn-copy-mini" onclick="gcCopyText('${gcEscapeJsAttr(n.name)}', this)">複製名</button>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        diffHtml += renderRenameBoxHtml();
+
+        if (leftTer.length > 0) {
+            diffHtml += `
+                <div class="gc-diff-box left">
+                    <div class="gc-diff-box-title">
+                        <span>🚪 已離開 TER（k1177ks 名單已消失）</span>
+                        <span>${leftTer.length} 人</span>
+                    </div>
+                    ${leftTer.map(l => `
+                        <div class="gc-diff-item">
+                            ${gcRenderAvatarHtml(l.avatar, l.name, 'gc-rank-avatar')}
+                            <div class="gc-diff-item-text">
+                                <div>${gcEscapeHtml(l.name)}</div>
+                                <div style="color:var(--cocoa-light);">#${l.playerId} · 建議去 kingshot.net 更新其聯盟狀態</div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        diffHtml += `</div>`;
+    }
+
+    const nonTerHtml = nonTerOthers.length === 0
+        ? `<div class="gc-empty-box">目前除咗 My Friend 之外，未有其他非 TER 綁定成員</div>`
+        : `<div class="gc-cards-grid">${nonTerOthers.map(acc => {
+            const isSel = selectedSet.has(acc.playerId);
+            const lvLabel = gcFormatLevel(acc.level);
+            return `
+                <div class="gc-card ${isSel ? 'selected' : ''}" onclick="gcToggleSelect('${acc.playerId}')">
+                    <span class="gc-check-pill">✓</span>
+                    ${gcRenderAvatarHtml(acc.avatar, acc.name, 'gc-avatar-box')}
+                    <div class="gc-card-info">
+                        <div class="gc-card-name-row">
+                            <span class="gc-card-name" title="${gcEscapeHtml(acc.name)}">${gcEscapeHtml(acc.name)}</span>
+                        </div>
+                        <div class="gc-card-meta-line">#${acc.playerId} · Kingdom ${acc.kingdom || 1177}</div>
+                        <div class="gc-card-stats-line">
+                            <span class="gc-mini-tag tg">${lvLabel}</span>
+                            <span class="gc-mini-tag power">${gcFormatShortPower(acc.power)}</span>
+                            ${acc.allianceAbbr ? `<span class="gc-mini-tag alliance">[${gcEscapeHtml(acc.allianceAbbr)}]</span>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('')}</div>`;
+
+    container.innerHTML = `
+        ${tmStatusHtml}
+
+        <div class="gc-section">
+            <div class="gc-section-header">
+                <div class="gc-section-title">💖 My Friend</div>
+                <div class="gc-section-right-tools">
+                    <span class="gc-section-sub">固定置頂 ${friends.length} 位好友（與下方 TER 重疊者會自動同步勾選）</span>
+                    ${gcRenderHeaderTick('全選', allFriendsSelected, 'friends')}
+                </div>
+            </div>
+            <div class="gc-cards-grid">${friendsHtml}</div>
+        </div>
+
+        <div class="gc-section">
+            <div class="gc-section-header">
+                <div class="gc-section-title">⚔️ TER 戰力榜</div>
+                <div class="gc-section-right-tools">
+                    <span class="gc-section-sub">共 ${terRanking.length} 人 · 每 10 個 1 欄（向左右滑動瀏覽）</span>
+                    ${terValidIds.length > 0 ? gcRenderHeaderTick('全選', allTerSelected, 'ter') : ''}
+                </div>
+            </div>
+            <div class="gc-rank-scroller">${rankingHtml}</div>
+        </div>
+
+        <div class="gc-section">
+            <div class="gc-section-header">
+                <div class="gc-section-title">🔔 人事變動提示</div>
+                <div class="gc-section-sub">交叉核對 k1177ks 同 kingshot.net</div>
+            </div>
+            ${diffHtml}
+        </div>
+
+        <div class="gc-section">
+            <div class="gc-section-header">
+                <div class="gc-section-title">📦 非 TER 成員</div>
+                <div class="gc-section-right-tools">
+                    <span class="gc-section-sub">其他已綁定／已離開 TER 成員（共 ${nonTerOthers.length} 人）</span>
+                    ${nonTerValidIds.length > 0 ? gcRenderHeaderTick('全選', allNonTerSelected, 'nonTer') : ''}
+                </div>
+            </div>
+            ${nonTerHtml}
+        </div>
+    `;
+}
+
+// --- 互動操作 ---
+function gcToggleSelect(playerId) {
+    if (!playerId) return;
+    const set = new Set(gcState.selectedIds || []);
+    if (set.has(playerId)) set.delete(playerId);
+    else set.add(playerId);
+    gcState.selectedIds = [...set];
+    gcSaveState();
+    renderGiftcodeView();
+}
+
+function gcToggleGroupTick(groupName) {
+    const { friends, terRanking, nonTerOthers } = gcBuildMergedViews();
+    let targetIds = [];
+    if (groupName === 'friends') {
+        targetIds = friends.map(f => f.playerId).filter(Boolean);
+    } else if (groupName === 'ter') {
+        targetIds = terRanking.filter(m => m.hasId && m.playerId).map(m => m.playerId);
+    } else if (groupName === 'nonTer') {
+        targetIds = nonTerOthers.map(a => a.playerId).filter(Boolean);
+    }
+    if (targetIds.length === 0) return;
+
+    const set = new Set(gcState.selectedIds || []);
+    const allSelected = targetIds.every(id => set.has(id));
+    if (allSelected) {
+        targetIds.forEach(id => set.delete(id));
+    } else {
+        targetIds.forEach(id => set.add(id));
+    }
+    gcState.selectedIds = [...set];
+    gcSaveState();
+    renderGiftcodeView();
+}
+
+function gcSelectGroup(groupType) {
+    const accounts = gcState.accounts || [];
+    const friendSet = new Set(gcState.friendIds || DEFAULT_MY_FRIEND_IDS);
+    let next = new Set(gcState.selectedIds || []);
+
+    if (groupType === 'none') {
+        next.clear();
+    } else if (groupType === 'all') {
+        const { friends, terRanking } = gcBuildMergedViews();
+        next.clear();
+        friends.forEach(a => {
+            if (a && a.playerId) next.add(a.playerId);
+        });
+        terRanking.forEach(m => {
+            if (m && m.hasId && m.playerId) next.add(m.playerId);
+        });
+    } else if (groupType === 'friends') {
+        accounts.filter(a => friendSet.has(a.playerId)).forEach(a => next.add(a.playerId));
+    } else if (groupType === 'ter') {
+        const { terRanking } = gcBuildMergedViews();
+        terRanking.filter(m => m.hasId && m.playerId).forEach(m => next.add(m.playerId));
+    }
+
+    gcState.selectedIds = [...next];
+    gcSaveState();
+    renderGiftcodeView();
+}
+
+function gcUpdateGiftCodeInput(val) {
+    gcState.lastGiftCode = String(val || '').trim();
+    try {
+        const raw = localStorage.getItem(GC_STORAGE_KEY);
+        const obj = raw ? JSON.parse(raw) : {};
+        obj.lastGiftCode = gcState.lastGiftCode;
+        localStorage.setItem(GC_STORAGE_KEY, JSON.stringify(obj));
+    } catch (e) {}
+}
+
+function gcCopyText(text, btnEl) {
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(text).then(() => {
+        if (!btnEl) return;
+        const old = btnEl.innerText;
+        btnEl.innerText = '已複製!';
+        setTimeout(() => { btnEl.innerText = old; }, 1200);
+    });
+}
+
+// --- 觸發 Tampermonkey 腳本 1：同步最新名單 ---
+function gcResetSyncBtn() {
+    isGcSyncing = false;
+    if (gcSyncTimeoutTimer) {
+        clearTimeout(gcSyncTimeoutTimer);
+        gcSyncTimeoutTimer = null;
+    }
+    const btn = document.getElementById('gcSyncBtn');
+    if (btn) {
+        btn.classList.remove('loading');
+        btn.innerText = '同步';
+    }
+}
+
+function gcRequestSync(opts = {}) {
+    const silent = !!(opts && opts.silent);
+    if (isGcSyncing) return;
+    if (!window.__KS_SYNC_TM_READY__) {
+        if (!silent) {
+            alert('未偵測到「名單同步助手」Tampermonkey 腳本！請先確認已安裝並啟用腳本，然後重新整理網頁。');
+        }
+        return;
+    }
+
+    isGcSilentSync = silent;
+    const btn = document.getElementById('gcSyncBtn');
+    isGcSyncing = true;
+    if (btn && !silent) {
+        btn.classList.add('loading');
+        btn.innerText = '同步中';
+    }
+
+    if (gcSyncTimeoutTimer) clearTimeout(gcSyncTimeoutTimer);
+    gcSyncTimeoutTimer = setTimeout(() => {
+        if (isGcSyncing) {
+            const wasSilent = isGcSilentSync;
+            isGcSilentSync = false;
+            gcResetSyncBtn();
+            if (!wasSilent) {
+                alert('同步逾時（超過 25 秒無回應），請再試一次。');
+            }
+        }
+    }, 25000);
+
+    const pwd = typeof KVK_SITE_PASSWORD !== 'undefined' ? KVK_SITE_PASSWORD : '';
+    window.dispatchEvent(new CustomEvent('ks-request-sync', {
+        detail: { password: pwd }
+    }));
+}
+
+window.addEventListener('ks-sync-result', (e) => {
+    const wasSilent = isGcSilentSync;
+    isGcSilentSync = false;
+    gcResetSyncBtn();
+
+    const res = e.detail || {};
+    const errors = [];
+    const nowTs = Date.now();
+    const prevAccountsMap = new Map((gcState.accounts || []).map(a => [String(a.playerId), a]));
+
+    if (res.kingshotOk && res.kingshotData?.data?.accounts) {
+        const nextAccounts = res.kingshotData.data.accounts.map(a => ({
+            playerId: String(a.playerId),
+            name: String(a.name || ''),
+            kingdom: Number(a.kingdom || 1177),
+            allianceAbbr: String(a.alliance?.abbr || ''),
+            allianceName: String(a.alliance?.name || ''),
+            level: Number(a.level || 0),
+            power: Number(a.power || 0),
+            isPrimary: !!a.isPrimary,
+            avatar: a.profilePhoto || ''
+        }));
+
+        nextAccounts.forEach(newAcc => {
+            const oldAcc = prevAccountsMap.get(newAcc.playerId);
+            if (oldAcc && oldAcc.name && newAcc.name && gcNormName(oldAcc.name) !== gcNormName(newAcc.name)) {
+                gcPushRenameRecord({
+                    playerId: newAcc.playerId,
+                    oldName: oldAcc.name,
+                    newName: newAcc.name,
+                    reason: 'kingshot.net 名稱更新',
+                    updatedAt: nowTs
+                });
+            }
+        });
+
+        gcState.accounts = nextAccounts;
+
+        // 同步更新主頁 3 欄（Howard / Zoey / Patrick）
+        if (typeof syncProfilesFromKingshotAccounts === 'function') {
+            syncProfilesFromKingshotAccounts(nextAccounts, true);
+        }
+    } else {
+        errors.push(`kingshot.net 讀取失敗（${res.kingshotErr || '請先登入 kingshot.net'}）`);
+    }
+
+    if (res.k1177Ok && res.k1177Data) {
+        const parsedTer = gcParseK1177Intelligence(res.k1177Data);
+        if (parsedTer.length > 0) {
+            gcState.k1177Ter = parsedTer;
+        } else {
+            errors.push('k1177ks 回傳入面搵唔到 TER 成員清單');
+        }
+    } else {
+        errors.push(`k1177ks 讀取失敗（${res.k1177Err || '請確認網路或密碼'}）`);
+    }
+
+    if (res.kingshotOk || res.k1177Ok) {
+        const { renamed } = gcBuildMergedViews();
+        renamed.forEach(r => {
+            gcPushRenameRecord({
+                playerId: r.playerId,
+                oldName: r.oldName,
+                newName: r.newName,
+                reason: r.reason,
+                updatedAt: nowTs
+            });
+        });
+
+        gcState.lastSyncAt = nowTs;
+        gcSaveState();
+        if (document.getElementById('giftcodeView')?.style.display === 'flex') {
+            renderGiftcodeView();
+        }
+    }
+
+    if (errors.length > 0) {
+        if (wasSilent) {
+            console.warn('開頁自動同步部分失敗:', errors);
+        } else {
+            alert('同步出現部分問題：\n• ' + errors.join('\n• '));
+        }
+    }
+});
+
+// --- 觸發 Tampermonkey 腳本 2：儲存待兌換清單並跳去官方網 ---
+function gcStartRedeemFlow() {
+    const codeInput = document.getElementById('gcGiftCodeInput');
+    const giftCode = (codeInput ? codeInput.value : gcState.lastGiftCode || '').trim();
+    if (!giftCode) {
+        alert('請先輸入禮包碼！');
+        if (codeInput) codeInput.focus();
+        return;
+    }
+    if (!window.__KS_REDEEM_TM_READY__) {
+        alert('未偵測到「官方禮包碼自動兌換助手」Tampermonkey 腳本！請先確認已安裝並啟用腳本。');
+        return;
+    }
+
+    const accountsMap = new Map((gcState.accounts || []).map(a => [a.playerId, a]));
+    const selectedSet = new Set(gcState.selectedIds || []);
+
+    const queue = [];
+    const seen = new Set();
+    const pushIfSelected = (pid) => {
+        if (!pid || seen.has(pid) || !selectedSet.has(pid)) return;
+        const acc = accountsMap.get(pid);
+        if (!acc) return;
+        seen.add(pid);
+        queue.push({
+            playerId: acc.playerId,
+            name: acc.name,
+            kingdom: Number(acc.kingdom || 1177),
+            alliance: acc.allianceAbbr || ''
+        });
+    };
+
+    (gcState.friendIds || DEFAULT_MY_FRIEND_IDS).forEach(pushIfSelected);
+    (gcState.accounts || []).forEach(a => pushIfSelected(a.playerId));
+
+    if (queue.length === 0) {
+        alert('請最少勾選 1 位玩家！');
+        return;
+    }
+
+    gcState.lastGiftCode = giftCode;
+    gcSaveState();
+
+    window.dispatchEvent(new CustomEvent('ks-prepare-redeem', {
+        detail: {
+            giftCode,
+            queue,
+            createdAt: Date.now()
+        }
+    }));
+
+    setTimeout(() => {
+        window.open('https://ks-giftcode.centurygame.com/', '_blank');
+    }, 120);
+}
+
+window.addEventListener('ks-tm-ready', () => {
+    if (document.getElementById('giftcodeView')?.style.display === 'flex') {
+        renderGiftcodeView();
+    }
+});
