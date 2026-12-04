@@ -14,6 +14,7 @@
     <!-- 模組化樣式表 -->
     <link rel="stylesheet" href="./base.css?v=4">
     <link rel="stylesheet" href="./timers.css?v=5">
+    <link rel="stylesheet" href="./events.css?v=1">
     <link rel="stylesheet" href="./resources.css?v=4">
     <link rel="stylesheet" href="./giftcode.css?v=3">
 </head>
@@ -55,7 +56,7 @@
                 <button class="pill-btn btn-event-toggle active" id="sunlightToggleBtn" onclick="toggleSunlightEvent()">☀️ 沐光：顯示</button>
                 <button class="pill-btn btn-test" onclick="testAlarm()">🔔 測試鈴聲</button>
                 <button class="pill-btn btn-toggle" onclick="toggleView()" id="toggleBtn">
-                    <img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> 切換時間線
+                    <img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> ⚔️ 活動鬧鐘
                 </button>
             </div>
 
@@ -120,6 +121,8 @@
     </div>
 
     <div class="grid-view" id="gridView"></div>
+
+    <div class="events-view" id="eventsView"></div>
 
     <div class="timeline-view" id="timelineView">
         <div class="timeline-grid">
@@ -189,10 +192,11 @@
 
     <!-- 模組化 JS（按相依順序載入：timers.js 必須放最後一個！） -->
     <script src="./core.js?v=7"></script>
-    <script src="./notifications.js?v=6"></script>
+    <script src="./notifications.js?v=7"></script>
     <script src="./jobs.js?v=7"></script>
     <script src="./resources.js?v=6"></script>
     <script src="./giftcode.js?v=4"></script>
-    <script src="./timers.js?v=9"></script>
+    <script src="./events.js?v=1"></script>
+    <script src="./timers.js?v=10"></script>
 </body>
 </html>
