@@ -107,7 +107,79 @@ function gcRenderAvatarHtml(avatarUrl, name, boxClass = 'gc-avatar-box') {
     `;
 }
 
-// --- 改名記錄讀寫與清理 ---
+// --- 改名記錄讀寫、合併與清理（只記改名，唔記換頭像） ---
+function gcNormalizeRenameHistory(list) {
+    if (!Array.isArray(list)) return [];
+    const sorted = [...list].sort((a, b) => Number(a?.updatedAt || 0) - Number(b?.updatedAt || 0));
+    const byPid = new Map();
+
+    sorted.forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const pid = String(item.playerId || '').trim();
+        if (!pid) return;
+
+        const seq = [];
+        if (Array.isArray(item.pastNames)) {
+            item.pastNames.forEach(n => { if (n) seq.push(String(n).trim()); });
+        }
+        if (item.oldName) seq.push(String(item.oldName).trim());
+        if (item.newName) seq.push(String(item.newName).trim());
+        if (item.currentName) seq.push(String(item.currentName).trim());
+
+        const cleanSeq = seq.filter(Boolean);
+        if (cleanSeq.length === 0) return;
+
+        let entry = byPid.get(pid);
+        if (!entry) {
+            entry = {
+                playerId: pid,
+                names: [],
+                reason: String(item.reason || '名稱變更'),
+                updatedAt: Number(item.updatedAt || Date.now())
+            };
+            byPid.set(pid, entry);
+        }
+
+        cleanSeq.forEach(name => {
+            const last = entry.names[entry.names.length - 1];
+            if (!last || gcNormName(last) !== gcNormName(name)) {
+                entry.names.push(name);
+            }
+        });
+
+        if (item.reason) entry.reason = String(item.reason);
+        if (item.updatedAt && Number(item.updatedAt) >= entry.updatedAt) {
+            entry.updatedAt = Number(item.updatedAt);
+        }
+    });
+
+    return Array.from(byPid.values())
+        .filter(e => e.names.length >= 2)
+        .map(e => {
+            const currentName = e.names[e.names.length - 1];
+            const pastNames = [];
+            const seenPast = new Set();
+            for (let i = 0; i < e.names.length - 1; i++) {
+                const n = e.names[i];
+                const nn = gcNormName(n);
+                if (nn !== gcNormName(currentName) && !seenPast.has(nn)) {
+                    seenPast.add(nn);
+                    pastNames.push(n);
+                }
+            }
+            return {
+                playerId: e.playerId,
+                currentName,
+                pastNames,
+                reason: e.reason,
+                updatedAt: e.updatedAt
+            };
+        })
+        .filter(e => e.pastNames.length > 0)
+        .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
+        .slice(0, 100);
+}
+
 function gcPushRenameRecord({ playerId, oldName, newName, reason, updatedAt }) {
     const pid = String(playerId || '').trim();
     const oldStr = String(oldName || '').trim();
@@ -115,20 +187,43 @@ function gcPushRenameRecord({ playerId, oldName, newName, reason, updatedAt }) {
     if (!pid || !oldStr || !newStr) return false;
     if (gcNormName(oldStr) === gcNormName(newStr)) return false;
 
-    if (!Array.isArray(gcState.renameHistory)) gcState.renameHistory = [];
-    const exists = gcState.renameHistory.some(item =>
-        String(item.playerId) === pid &&
-        gcNormName(item.oldName) === gcNormName(oldStr) &&
-        gcNormName(item.newName) === gcNormName(newStr)
-    );
-    if (exists) return false;
+    gcState.renameHistory = gcNormalizeRenameHistory(gcState.renameHistory);
+    const idx = gcState.renameHistory.findIndex(item => String(item.playerId) === pid);
+    const ts = updatedAt || Date.now();
+
+    if (idx >= 0) {
+        const existing = gcState.renameHistory[idx];
+        if (gcNormName(existing.currentName) === gcNormName(newStr)) {
+            return false;
+        }
+        const pastNames = [...(existing.pastNames || [])];
+        const pushPast = (n) => {
+            const nn = gcNormName(n);
+            if (nn && nn !== gcNormName(newStr) && !pastNames.some(p => gcNormName(p) === nn)) {
+                pastNames.push(n);
+            }
+        };
+        pushPast(existing.currentName);
+        pushPast(oldStr);
+
+        const updated = {
+            playerId: pid,
+            currentName: newStr,
+            pastNames,
+            reason: String(reason || existing.reason || '名稱變更'),
+            updatedAt: ts
+        };
+        gcState.renameHistory.splice(idx, 1);
+        gcState.renameHistory.unshift(updated);
+        return true;
+    }
 
     gcState.renameHistory.unshift({
         playerId: pid,
-        oldName: oldStr,
-        newName: newStr,
+        currentName: newStr,
+        pastNames: [oldStr],
         reason: String(reason || '名稱變更'),
-        updatedAt: updatedAt || Date.now()
+        updatedAt: ts
     });
 
     if (gcState.renameHistory.length > 100) {
@@ -172,7 +267,7 @@ function gcApplyData(data) {
     if (Array.isArray(data.k1177Ter)) gcState.k1177Ter = data.k1177Ter;
     if (Array.isArray(data.friendIds) && data.friendIds.length > 0) gcState.friendIds = data.friendIds;
     if (Array.isArray(data.selectedIds)) gcState.selectedIds = data.selectedIds;
-    if (Array.isArray(data.renameHistory)) gcState.renameHistory = data.renameHistory;
+    if (Array.isArray(data.renameHistory)) gcState.renameHistory = gcNormalizeRenameHistory(data.renameHistory);
     if (typeof data.lastGiftCode === 'string') gcState.lastGiftCode = data.lastGiftCode;
     if (data.lastSyncAt) gcState.lastSyncAt = data.lastSyncAt;
     if (typeof data.updatedAt === 'number') gcState.updatedAt = data.updatedAt;
@@ -180,6 +275,7 @@ function gcApplyData(data) {
 
 function gcSaveState() {
     gcState.updatedAt = Date.now();
+    gcState.renameHistory = gcNormalizeRenameHistory(gcState.renameHistory);
     const payload = {
         accounts: gcState.accounts,
         k1177Ter: gcState.k1177Ter,
@@ -315,6 +411,7 @@ function gcBuildMergedViews() {
                         oldName: matchedAcc.name,
                         newName: k.name,
                         playerId: matchedAcc.playerId,
+                        avatar: k.avatar || matchedAcc.avatar,
                         reason: matchType === 'avatar' ? '頭像網址相同' : '戰力數值接近'
                     });
                 }
@@ -489,28 +586,49 @@ function renderGiftcodeView() {
             `;
         }).join('');
 
-    // 合併「已保留嘅改名記錄」同「今次即時比對發現嘅改名」（去重，唔顯示 ICON）
-    const savedRenames = (gcState.renameHistory || []).map((item, idx) => ({
+    // 用於顯示玩家現時頭像 ICON（唔記換頭像記錄，只取最新頭像顯示）
+    const avatarByPid = new Map();
+    (gcState.accounts || []).forEach(a => {
+        if (a.playerId && a.avatar) avatarByPid.set(String(a.playerId), a.avatar);
+    });
+    terRanking.forEach(m => {
+        if (m.playerId && m.avatar) avatarByPid.set(String(m.playerId), m.avatar);
+    });
+
+    // 合併「已保留嘅改名記錄」同「今次即時比對發現嘅改名」（同一人歸為 1 格，顯示最新名＋曾用名＋現時 ICON）
+    const savedList = gcNormalizeRenameHistory(gcState.renameHistory);
+    const displayRenames = savedList.map((item, idx) => ({
         playerId: item.playerId,
-        oldName: item.oldName,
-        newName: item.newName,
+        currentName: item.currentName,
+        pastNames: [...(item.pastNames || [])],
+        avatar: avatarByPid.get(String(item.playerId)) || '',
         reason: item.reason || '名稱變更',
         updatedAt: item.updatedAt || null,
         historyIdx: idx
     }));
 
-    const displayRenames = [...savedRenames];
     renamed.forEach(r => {
-        const dup = displayRenames.some(d =>
-            String(d.playerId) === String(r.playerId) &&
-            gcNormName(d.oldName) === gcNormName(r.oldName) &&
-            gcNormName(d.newName) === gcNormName(r.newName)
-        );
-        if (!dup) {
+        const pid = String(r.playerId || '');
+        const existing = displayRenames.find(d => String(d.playerId) === pid);
+        if (existing) {
+            if (!existing.avatar && r.avatar) existing.avatar = r.avatar;
+            if (gcNormName(existing.currentName) !== gcNormName(r.newName)) {
+                const prevCurr = existing.currentName;
+                if (!existing.pastNames.some(p => gcNormName(p) === gcNormName(prevCurr))) {
+                    existing.pastNames.push(prevCurr);
+                }
+                if (r.oldName && gcNormName(r.oldName) !== gcNormName(r.newName) && !existing.pastNames.some(p => gcNormName(p) === gcNormName(r.oldName))) {
+                    existing.pastNames.push(r.oldName);
+                }
+                existing.currentName = r.newName;
+                existing.reason = r.reason || existing.reason;
+            }
+        } else {
             displayRenames.unshift({
-                playerId: r.playerId,
-                oldName: r.oldName,
-                newName: r.newName,
+                playerId: pid,
+                currentName: r.newName,
+                pastNames: [r.oldName],
+                avatar: r.avatar || avatarByPid.get(pid) || '',
                 reason: r.reason || '頭像／戰力吻合',
                 updatedAt: null,
                 historyIdx: -1
@@ -523,14 +641,16 @@ function renderGiftcodeView() {
         return `
             <div class="gc-diff-box renamed">
                 <div class="gc-diff-box-title">
-                    <span>✏️ 改名記錄（共 ${displayRenames.length} 筆）</span>
-                    ${savedRenames.length > 0 ? `<button type="button" class="gc-btn-copy-mini" onclick="gcClearRenameHistory()">清空記錄</button>` : ''}
+                    <span>✏️ 改名記錄（共 ${displayRenames.length} 人）</span>
+                    ${savedList.length > 0 ? `<button type="button" class="gc-btn-copy-mini" onclick="gcClearRenameHistory()">清空記錄</button>` : ''}
                 </div>
                 ${displayRenames.map(r => `
                     <div class="gc-diff-item">
+                        ${gcRenderAvatarHtml(r.avatar, r.currentName, 'gc-rank-avatar')}
                         <div class="gc-diff-item-text">
-                            <div><strong>${gcEscapeHtml(r.oldName)}</strong> ➔ <strong>${gcEscapeHtml(r.newName)}</strong></div>
-                            <div style="color:var(--cocoa-light);">#${gcEscapeHtml(r.playerId)} · ${gcEscapeHtml(r.reason)}${r.updatedAt ? ` · ${gcFormatCompactTime(r.updatedAt)}` : ''}</div>
+                            <div><strong>${gcEscapeHtml(r.currentName)}</strong> <span style="color:var(--cocoa-light);font-size:11.5px;">#${gcEscapeHtml(r.playerId)}</span></div>
+                            <div style="color:#7A5C4D;margin-top:2px;">曾用名：${r.pastNames.map(p => gcEscapeHtml(p)).join(' ➔ ')}</div>
+                            <div style="color:var(--cocoa-light);font-size:11px;margin-top:1px;">${gcEscapeHtml(r.reason)}${r.updatedAt ? ` · ${gcFormatCompactTime(r.updatedAt)}` : ''}</div>
                         </div>
                         ${r.historyIdx >= 0 ? `<button type="button" class="gc-btn-copy-mini" title="刪除此記錄" onclick="gcDeleteRenameRecord(${r.historyIdx})">✕</button>` : ''}
                     </div>
@@ -815,7 +935,6 @@ window.addEventListener('ks-sync-result', (e) => {
             avatar: a.profilePhoto || ''
         }));
 
-        // 偵測同一 playerId 喺 kingshot.net 前後兩次同步之間改咗名
         nextAccounts.forEach(newAcc => {
             const oldAcc = prevAccountsMap.get(newAcc.playerId);
             if (oldAcc && oldAcc.name && newAcc.name && gcNormName(oldAcc.name) !== gcNormName(newAcc.name)) {
@@ -846,7 +965,6 @@ window.addEventListener('ks-sync-result', (e) => {
     }
 
     if (res.kingshotOk || res.k1177Ok) {
-        // 同步後再交叉比對一次，把頭像／戰力推斷到嘅改名一齊存入歷史記錄
         const { renamed } = gcBuildMergedViews();
         renamed.forEach(r => {
             gcPushRenameRecord({
