@@ -50,34 +50,37 @@ function getBearFaceFile(accId) {
 
 let profiles = {
     h: {
+        playerId: '220726476',
         queryName: 'Howard',
         queryAlliance: '777',
         name: 'Howard',
         alliance: '777',
-        levelLabel: 'TG6',
-        power: 284000000,
+        levelLabel: 'TG6-1',
+        power: 291918083,
         powerRank: null,
         avatar: '',
         lastFetched: null
     },
     z: {
+        playerId: '169845860',
         queryName: 'Zoey',
         queryAlliance: 'TER',
         name: 'Zoey',
         alliance: 'TER',
         levelLabel: 'TG8',
-        power: 438266525,
+        power: 447651520,
         powerRank: 48,
         avatar: 'https://got-global-avatar.akamaized.net/avatar/2026/11/07/v9JxWg_1794050377.png',
         lastFetched: null
     },
     p: {
+        playerId: '221660473',
         queryName: 'Patrick',
         queryAlliance: '777',
         name: 'Patrick',
         alliance: '777',
-        levelLabel: 'TG5',
-        power: 268000000,
+        levelLabel: 'TG6',
+        power: 280422941,
         powerRank: null,
         avatar: '',
         lastFetched: null
@@ -131,6 +134,7 @@ let cloudSyncHoldUntil = 0;
 let splashStartTime = 0;
 let isFirebaseFirstLoaded = false;
 let isSplashHidden = false;
+let hasAutoSyncedProfilesOnLoad = false;
 
 // 判斷目前是否處於「等待雲端同步」保護期（防止舊快取搶先結算或回寫覆蓋雲端）
 function isCloudSyncProtected() {
@@ -194,7 +198,6 @@ function setupAutoTimeSync() {
             }
         });
 
-        // 監聽連線恢復（例如電腦休眠喚醒、網絡閃斷重連），先鎖定 3 秒等最新雲端資料抵達
         db.ref(".info/connected").on("value", (snap) => {
             if (snap.val() === true) {
                 holdCloudSyncBriefly(3000);
@@ -234,11 +237,21 @@ function formatCountdown(ms) {
     return `${formatPad(h)}:${formatPad(m)}:${formatPad(s)}`;
 }
 
-// 統一顯示遊戲標準戰力單位 M（保留兩位小數，如 438.27M）
 function formatPower(num) {
     if (!num || isNaN(num)) return '0.00M';
     const n = Number(num);
     return (n / 1e6).toFixed(2) + 'M';
+}
+
+function formatKingshotLevel(level) {
+    const lv = Number(level) || 0;
+    if (lv > 30) {
+        const diff = lv - 30;
+        const tg = Math.floor(diff / 5);
+        const sub = diff % 5;
+        return sub > 0 ? `TG${tg}-${sub}` : `TG${tg}`;
+    }
+    return lv > 0 ? `Lv.${lv}` : 'TG';
 }
 
 function getDayTagHtml(targetDate) {
@@ -253,7 +266,6 @@ function getDayTagHtml(targetDate) {
     return '';
 }
 
-// 明日藍色粗框條件：日期為明天 AND 剩餘時間在 24 小時之內
 function getDueBorderClass(targetDate) {
     if (!targetDate || isNaN(targetDate.getTime())) return '';
     const now = getAccurateNow();
@@ -277,73 +289,91 @@ function escapeAttr(str) {
     return String(str).replace(/'/g, "\\'").replace(/"/g, "&quot;");
 }
 
-// 5. 外部角色戰力與頭像 API 同步（支援 KVK 密碼驗證）
-async function fetchSingleProfile(accId) {
-    const p = profiles[accId];
-    if (!p || !p.queryName) return false;
+// 5. 由 kingshot.net 帳號資料同步主頁 3 欄（優先以 playerId 對應，其次比對角色名）
+function syncProfilesFromKingshotAccounts(ksAccounts, shouldSave = true) {
+    if (!Array.isArray(ksAccounts) || ksAccounts.length === 0) return false;
 
-    const baseQuery = `name=${encodeURIComponent(p.queryName)}&alliance=${encodeURIComponent(p.queryAlliance || '')}&password=${encodeURIComponent(KVK_SITE_PASSWORD)}`;
-    const primaryUrl = `https://k1177ks.vercel.app/api/governor-profile?${baseQuery}`;
-    const legacyUrl = `https://kingdom-1177.vercel.app/api/governor-profile?${baseQuery}`;
+    const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+    const byPid = new Map();
+    const byName = new Map();
+    ksAccounts.forEach(a => {
+        if (a && a.playerId) byPid.set(String(a.playerId), a);
+        if (a && a.name) byName.set(norm(a.name), a);
+    });
 
-    const attempts = [
-        // 1. 直連新版 k1177ks（Query 帶密碼，無額外 Header 避免觸發 CORS 預檢）
-        { url: primaryUrl, options: { cache: 'no-store' } },
-        // 2. 直連帶 Header 密碼驗證
-        {
-            url: primaryUrl,
-            options: {
-                cache: 'no-store',
-                headers: {
-                    'x-site-password': KVK_SITE_PASSWORD,
-                    'x-password': KVK_SITE_PASSWORD,
-                    'Authorization': `Bearer ${KVK_SITE_PASSWORD}`
-                }
-            }
-        },
-        // 3. 備援 CORS 代理（若伺服器未開放 GitHub Pages 跨網域讀取）
-        { url: `https://corsproxy.io/?${encodeURIComponent(primaryUrl)}`, options: { cache: 'no-store' } },
-        { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(primaryUrl)}`, options: { cache: 'no-store' } },
-        // 4. 舊網域備援
-        { url: legacyUrl, options: { cache: 'no-store' } }
-    ];
-
-    for (const attempt of attempts) {
-        try {
-            const res = await fetch(attempt.url, attempt.options);
-            if (!res.ok) continue;
-            const text = await res.text();
-            const data = JSON.parse(text);
-            if (data && data.ok && data.governor) {
-                const gov = data.governor;
-                profiles[accId] = {
-                    ...profiles[accId],
-                    name: gov.name || p.queryName,
-                    alliance: gov.alliance || p.queryAlliance,
-                    levelLabel: gov.levelLabel || (gov.tg ? `TG${gov.tg}` : `Lv.${gov.townCenter || ''}`),
-                    power: gov.power || profiles[accId].power || 0,
-                    powerRank: gov.powerRank || null,
-                    avatar: gov.avatar || profiles[accId].avatar,
-                    lastFetched: gov.snapshotAt || new Date().toISOString()
-                };
-                return true;
-            }
-        } catch (e) {}
-    }
-    return false;
-}
-
-async function fetchAllProfiles() {
     let anyUpdated = false;
-    for (const acc of accounts) {
-        const ok = await fetchSingleProfile(acc.id);
-        if (ok) anyUpdated = true;
-    }
+    const nowIso = new Date().toISOString();
+
+    accounts.forEach(acc => {
+        const p = profiles[acc.id];
+        if (!p) return;
+
+        let matched = p.playerId ? byPid.get(String(p.playerId)) : null;
+        if (!matched && p.queryName) matched = byName.get(norm(p.queryName));
+        if (!matched && p.name) matched = byName.get(norm(p.name));
+        if (!matched) return;
+
+        const nextName = matched.name || p.name;
+        const nextAlliance = matched.allianceAbbr !== undefined
+            ? String(matched.allianceAbbr || '')
+            : (matched.alliance?.abbr ? String(matched.alliance.abbr) : p.alliance);
+        const nextLevelLabel = formatKingshotLevel(matched.level);
+        const nextPower = Number(matched.power || p.power || 0);
+        const nextAvatar = matched.avatar !== undefined
+            ? String(matched.avatar || '')
+            : String(matched.profilePhoto || '');
+
+        profiles[acc.id] = {
+            ...p,
+            playerId: String(matched.playerId || p.playerId || ''),
+            queryName: nextName,
+            name: nextName,
+            queryAlliance: nextAlliance,
+            alliance: nextAlliance,
+            levelLabel: nextLevelLabel || p.levelLabel,
+            power: nextPower,
+            avatar: nextAvatar,
+            lastFetched: nowIso
+        };
+        anyUpdated = true;
+    });
+
     if (anyUpdated) {
-        saveProfiles();
+        if (shouldSave) saveProfiles();
         if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
         if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
+        if (typeof renderMobilizationSection === 'function') renderMobilizationSection();
         if (typeof updateTimeline === 'function') updateTimeline(true);
+    }
+
+    return anyUpdated;
+}
+
+// 開網頁時自動經 Tampermonkey 靜默拉取 kingshot.net 最新資料
+function triggerAutoKingshotSyncOnOpen() {
+    if (hasAutoSyncedProfilesOnLoad) return;
+    if (typeof gcRequestSync !== 'function' || !window.__KS_SYNC_TM_READY__) return;
+    hasAutoSyncedProfilesOnLoad = true;
+    gcRequestSync({ silent: true });
+}
+
+window.addEventListener('ks-tm-ready', () => {
+    triggerAutoKingshotSyncOnOpen();
+});
+
+async function fetchAllProfiles() {
+    if (typeof gcState !== 'undefined' && Array.isArray(gcState.accounts) && gcState.accounts.length > 0) {
+        syncProfilesFromKingshotAccounts(gcState.accounts, false);
+    }
+
+    if (window.__KS_SYNC_TM_READY__) {
+        triggerAutoKingshotSyncOnOpen();
+    } else {
+        setTimeout(() => {
+            if (window.__KS_SYNC_TM_READY__ && !hasAutoSyncedProfilesOnLoad) {
+                triggerAutoKingshotSyncOnOpen();
+            }
+        }, 1200);
     }
 }
 
@@ -390,18 +420,24 @@ async function saveProfileEditModal() {
     current.queryAlliance = newAlliance;
     current.alliance = newAlliance;
 
+    // 若輸入名稱可對應 kingshot.net 已同步帳號，立即切換並套用其資料
+    if (typeof gcState !== 'undefined' && Array.isArray(gcState.accounts)) {
+        const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+        const found = gcState.accounts.find(a => norm(a.name) === norm(newName));
+        if (found) {
+            current.playerId = String(found.playerId);
+            syncProfilesFromKingshotAccounts([found], false);
+        }
+    }
+
     closeProfileEditModal();
     saveProfiles();
     if (typeof renderGrid === 'function') renderGrid();
     if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
     if (typeof updateTimeline === 'function') updateTimeline(true);
 
-    const ok = await fetchSingleProfile(accId);
-    if (ok) {
-        saveProfiles();
-        if (typeof renderGrid === 'function') renderGrid();
-        if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
-        if (typeof updateTimeline === 'function') updateTimeline(true);
+    if (typeof gcRequestSync === 'function' && window.__KS_SYNC_TM_READY__) {
+        gcRequestSync({ silent: true });
     }
 }
 
