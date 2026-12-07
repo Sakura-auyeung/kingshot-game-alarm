@@ -1,6 +1,18 @@
 // ==========================================
-// JOBS.JS：全帳號職位自動排程、過期解鎖、兩層撞期防呆與狀態卡片渲染（含佇列標記與鎖定防護）
+// JOBS.JS：全帳號職位排程、過期解鎖、兩層撞期防呆、冷卻暫緩補推與士兵反推計算
 // ==========================================
+
+const COOLDOWN_PENDING_KEY = 'kingshot_cooldown_pending_v1';
+let cooldownPendingState = {
+    h: { soldier: null, tech: null },
+    z: { soldier: null, tech: null },
+    p: { soldier: null, tech: null }
+};
+let lastCooldownPendingJson = '';
+
+function getJobTypeThresholdMs(type) {
+    return type === 'soldier' ? 30 * 60 * 1000 : 60 * 60 * 1000;
+}
 
 function getActiveJobQueueHints(accId, type) {
     const nowMs = getAccurateNow().getTime();
@@ -52,6 +64,40 @@ function generateJobOptions(selectedVal = '', emptyLabel = '無預約', accId = 
     return html;
 }
 
+// 供士兵反推專用：由下一個 30 分鐘時段開始順排未來 24 小時，清楚標示今天/明天
+function generateFutureJobOptions(selectedVal = '', emptyLabel = '選擇搶到的職位時段') {
+    const now = getAccurateNow();
+    const startSlot = new Date(now.getTime());
+    const curMin = startSlot.getMinutes();
+    if (curMin < 30) {
+        startSlot.setMinutes(30, 0, 0);
+    } else {
+        startSlot.setHours(startSlot.getHours() + 1, 0, 0, 0);
+    }
+
+    const todayDate = now.getDate();
+    let html = `<option value="" ${!selectedVal ? 'selected' : ''}>${emptyLabel}</option>`;
+    for (let i = 0; i < 48; i++) {
+        const slot = new Date(startSlot.getTime() + i * 30 * 60 * 1000);
+        const val = formatTimeHM(slot);
+        const dayTag = slot.getDate() === todayDate ? '' : ' (明天)';
+        html += `<option value="${val}" ${selectedVal === val ? 'selected' : ''}>${val}${dayTag}</option>`;
+    }
+    return html;
+}
+
+function parseJobSlotTimeToDate(timeStr, now = getAccurateNow()) {
+    if (!timeStr) return null;
+    const [h, m] = String(timeStr).split(':').map(Number);
+    if (isNaN(h) || isNaN(m)) return null;
+    const d = new Date(now.getTime());
+    d.setHours(h, m, 0, 0);
+    if (d.getTime() <= now.getTime()) {
+        d.setDate(d.getDate() + 1);
+    }
+    return d;
+}
+
 function getRecommendedJobSlotFromDate(endDate) {
     if (!endDate || isNaN(endDate.getTime())) return null;
     const d = new Date(endDate.getTime());
@@ -80,6 +126,251 @@ function getLatestActiveCategoryEndDate(accId, category) {
     return latestDate;
 }
 
+function getActiveCategoryEndTimesSorted(accId, category, now = getAccurateNow()) {
+    const nowMs = now.getTime();
+    const list = (store[accId] && Array.isArray(store[accId][category])) ? store[accId][category] : [];
+    return list
+        .filter(it => it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs)
+        .map(it => it.endTime.getTime())
+        .sort((a, b) => a - b);
+}
+
+// 訓練/研究完結時檢查：該帳號是否已有「已確認」未來職位在 30 分鐘內（等食 Buff）
+function getWaitJobForTimerEnd(accId, category, now = getAccurateNow()) {
+    if (category !== 'soldiers' && category !== 'tech') return null;
+    if (!store[accId]) return null;
+    const type = category === 'soldiers' ? 'soldier' : 'tech';
+    const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
+
+    const isConf = !!store[accId][confKey];
+    const jDate = store[accId][dateKey];
+    if (!isConf || !jDate || isNaN(jDate.getTime())) return null;
+
+    const diffMs = jDate.getTime() - now.getTime();
+    if (diffMs > 0 && diffMs <= 30 * 60 * 1000) {
+        return {
+            type,
+            jobDate: jDate,
+            timeStr: formatTimeHM(jDate),
+            diffMs
+        };
+    }
+    return null;
+}
+
+function formatReverseDurationChinese(ms) {
+    const totalMin = Math.max(1, Math.floor(ms / 60000));
+    const d = Math.floor(totalMin / 1440);
+    const h = Math.floor((totalMin % 1440) / 60);
+    const m = totalMin % 60;
+    if (d > 0) return `${d}天${h}時${formatPad(m)}分`;
+    if (h > 0) return `${h}時${formatPad(m)}分`;
+    return `${m}分`;
+}
+
+// 僅供士兵使用（科技不做反推）：計算職位前 5 分 ～ 職位後 20 分完結的建議訓練區間
+function getSoldierReversePlan(accId, overrideJobDate = null, now = getAccurateNow()) {
+    const s = store[accId];
+    if (!s && !overrideJobDate) return null;
+
+    const targetDate = overrideJobDate || (s ? s.soldierJobDate : null);
+    if (!targetDate || isNaN(targetDate.getTime())) return null;
+
+    const diffMs = targetDate.getTime() - now.getTime();
+    if (diffMs <= 30 * 60 * 1000) return null;
+
+    const minMs = Math.max(60 * 1000, diffMs - 5 * 60 * 1000);
+    const maxMs = Math.max(minMs, diffMs + 20 * 60 * 1000);
+
+    const fillTotalMin = Math.max(1, Math.floor(minMs / 60000));
+    const fillD = Math.floor(fillTotalMin / 1440);
+    const fillH = Math.floor((fillTotalMin % 1440) / 60);
+    const fillM = fillTotalMin % 60;
+
+    return {
+        jobDate: targetDate,
+        jobTimeHM: formatTimeHM(targetDate),
+        confirmed: (!overrideJobDate && s) ? !!s.soldierJobConfirmed : false,
+        rangeText: `${formatReverseDurationChinese(minMs)} ～ ${formatReverseDurationChinese(maxMs)}`,
+        fillD,
+        fillH,
+        fillM
+    };
+}
+
+// --- T+10 冷卻暫緩狀態（本地＋Firebase 同步） ---
+function normalizeCooldownPendingShape(raw) {
+    const base = {
+        h: { soldier: null, tech: null },
+        z: { soldier: null, tech: null },
+        p: { soldier: null, tech: null }
+    };
+    if (!raw || typeof raw !== 'object') return base;
+    ['h', 'z', 'p'].forEach(accId => {
+        if (raw[accId] && typeof raw[accId] === 'object') {
+            ['soldier', 'tech'].forEach(t => {
+                const v = raw[accId][t];
+                if (v && typeof v === 'object' && v.jobMs) {
+                    base[accId][t] = {
+                        cdKey: v.cdKey || `cooldown_${accId}_${t}_${v.jobMs}`,
+                        jobMs: Number(v.jobMs),
+                        deferUntilMs: v.deferUntilMs ? Number(v.deferUntilMs) : null
+                    };
+                }
+            });
+        }
+    });
+    return base;
+}
+
+function loadCooldownPendingState() {
+    try {
+        const raw = localStorage.getItem(COOLDOWN_PENDING_KEY);
+        if (raw) cooldownPendingState = normalizeCooldownPendingShape(JSON.parse(raw));
+    } catch (e) {}
+}
+
+function saveCooldownPendingState(skipCloudSync = false) {
+    const json = JSON.stringify(cooldownPendingState);
+    try {
+        localStorage.setItem(COOLDOWN_PENDING_KEY, json);
+    } catch (e) {}
+
+    if (!skipCloudSync && typeof dbRef !== 'undefined' && dbRef) {
+        if (json !== lastCooldownPendingJson) {
+            lastCooldownPendingJson = json;
+            dbRef.child('cooldownPending').set(cooldownPendingState).catch(() => {});
+        }
+    }
+}
+
+function initCooldownPendingSync() {
+    if (typeof dbRef === 'undefined' || !dbRef) return;
+    dbRef.child('cooldownPending').on('value', (snap) => {
+        const val = snap.val();
+        if (!val) return;
+        const normalized = normalizeCooldownPendingShape(val);
+        const json = JSON.stringify(normalized);
+        if (json === lastCooldownPendingJson) return;
+        lastCooldownPendingJson = json;
+        cooldownPendingState = normalized;
+        try {
+            localStorage.setItem(COOLDOWN_PENDING_KEY, json);
+        } catch (e) {}
+    });
+}
+
+function getCooldownPending(accId, type) {
+    return cooldownPendingState[accId]?.[type] || null;
+}
+
+function setCooldownPending(accId, type, payload) {
+    if (!cooldownPendingState[accId]) cooldownPendingState[accId] = { soldier: null, tech: null };
+    cooldownPendingState[accId][type] = payload;
+    saveCooldownPendingState(false);
+}
+
+function clearCooldownPending(accId, type) {
+    if (!cooldownPendingState[accId] || !cooldownPendingState[accId][type]) return;
+    cooldownPendingState[accId][type] = null;
+    saveCooldownPendingState(false);
+}
+
+function shouldDeferCooldownNotification(accId, type, now = getAccurateNow()) {
+    const cat = type === 'soldier' ? 'soldiers' : 'tech';
+    const thresholdMs = getJobTypeThresholdMs(type);
+    const nowMs = now.getTime();
+    const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
+
+    if (activeEnds.length === 0) {
+        return { defer: true, deferUntilMs: null };
+    }
+    if ((activeEnds[0] - nowMs) <= thresholdMs) {
+        return { defer: true, deferUntilMs: activeEnds[0] + 3 * 60 * 1000 };
+    }
+    return { defer: false, deferUntilMs: null };
+}
+
+function buildCooldownEventPayload(accId, type, cdKey, nowMs) {
+    const cat = type === 'soldier' ? 'soldiers' : 'tech';
+    const accName = getDisplayAccountName(accId);
+    const jobLabel = type === 'soldier' ? '士兵職位' : '科技職位';
+    const activeEnd = getLatestActiveCategoryEndDate(accId, cat);
+    const recSlot = activeEnd ? getRecommendedJobSlotFromDate(activeEnd) : null;
+    return {
+        id: cdKey || `cooldown_${accId}_${type}_${nowMs}`,
+        accId,
+        category: `cooldown_${type}`,
+        recommendedTime: recSlot ? formatTimeHM(recSlot) : '',
+        message: `[${accName}] ${jobLabel}冷卻已結束，推薦預約 ${recSlot ? formatTimeHM(recSlot) : '下一輪'}！`,
+        timestamp: nowMs,
+        unread: true
+    };
+}
+
+// 開新士兵/科技計時後檢查：若早前曾暫緩過 T+10 冷卻通知，且現在已開長輪（> 30/60 分鐘），立刻補出推薦時段待辦
+function resolveCooldownPendingAfterTimerStart(accId, category) {
+    if (category !== 'soldiers' && category !== 'tech') return null;
+    const type = category === 'soldiers' ? 'soldier' : 'tech';
+    const pending = getCooldownPending(accId, type);
+    if (!pending) return null;
+
+    const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const now = getAccurateNow();
+    if (store[accId]?.[confKey] || isJobInCooldown(accId, type, now)) {
+        clearCooldownPending(accId, type);
+        return null;
+    }
+
+    const deferInfo = shouldDeferCooldownNotification(accId, type, now);
+    if (deferInfo.defer) {
+        if (deferInfo.deferUntilMs !== pending.deferUntilMs) {
+            pending.deferUntilMs = deferInfo.deferUntilMs;
+            saveCooldownPendingState(false);
+        }
+        return null;
+    }
+
+    clearCooldownPending(accId, type);
+    const evPayload = buildCooldownEventPayload(accId, type, pending.cdKey, now.getTime());
+    if (typeof pushNotificationEvent === 'function') {
+        pushNotificationEvent(evPayload, false);
+    }
+    return evPayload;
+}
+
+// 若有另一條長隊列在進行，短隊列完結後逾 3 分鐘仍未開新隊列時由 tickTimers 補彈提醒
+function tickCooldownPendingNotifications(now = getAccurateNow()) {
+    const nowMs = now.getTime();
+    accounts.forEach(acc => {
+        ['soldier', 'tech'].forEach(type => {
+            const pending = getCooldownPending(acc.id, type);
+            if (!pending) return;
+
+            const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+            if (store[acc.id]?.[confKey] || isJobInCooldown(acc.id, type, now)) {
+                clearCooldownPending(acc.id, type);
+                return;
+            }
+
+            if (pending.deferUntilMs && nowMs >= pending.deferUntilMs) {
+                const deferInfo = shouldDeferCooldownNotification(acc.id, type, now);
+                if (!deferInfo.defer) {
+                    clearCooldownPending(acc.id, type);
+                    const evPayload = buildCooldownEventPayload(acc.id, type, pending.cdKey, nowMs);
+                    if (typeof pushNotificationEvent === 'function') {
+                        pushNotificationEvent(evPayload, true);
+                    }
+                } else if (deferInfo.deferUntilMs !== pending.deferUntilMs) {
+                    pending.deferUntilMs = deferInfo.deferUntilMs;
+                    saveCooldownPendingState(false);
+                }
+            }
+        });
+    });
+}
+
 function isJobInCooldown(accId, type, now = getAccurateNow()) {
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
@@ -91,12 +382,18 @@ function isJobInCooldown(accId, type, now = getAccurateNow()) {
 }
 
 function autoResolveJobCooldownTodos(accId, type) {
+    clearCooldownPending(accId, type);
+    if (typeof autoResolveTodosForAction === 'function') {
+        autoResolveTodosForAction(accId, [`job_${type}`, `cooldown_${type}`]);
+        return;
+    }
+
     if (typeof notifHistory === 'undefined' || !Array.isArray(notifHistory)) return;
-    const targetCat = type === 'soldier' ? 'cooldown_soldier' : 'cooldown_tech';
+    const targetCats = [`job_${type}`, `cooldown_${type}`];
     let changed = false;
 
     notifHistory.forEach(n => {
-        if (n && n.unread && n.accId === accId && n.category === targetCat) {
+        if (n && n.unread && n.accId === accId && targetCats.includes(n.category)) {
             n.unread = false;
             changed = true;
         }
@@ -104,8 +401,9 @@ function autoResolveJobCooldownTodos(accId, type) {
 
     if (changed) {
         if (typeof saveNotifHistory === 'function') saveNotifHistory(false);
-        if (typeof renderBellUI === 'function') renderBellUI();
-        if (typeof stopRinging === 'function' && notifHistory.filter(n => n.unread).length === 0) {
+        if (typeof renderBellUI === 'function') renderBellUI(true);
+        const hasOpenPopup = typeof activeSystemNotifications !== 'undefined' && activeSystemNotifications.length > 0;
+        if (typeof stopRinging === 'function' && notifHistory.filter(n => n.unread).length === 0 && !hasOpenPopup) {
             stopRinging();
         }
     }
