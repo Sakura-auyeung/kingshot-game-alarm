@@ -1,5 +1,5 @@
 // ==========================================
-// TIMERS.JS：計時器輸入、主畫面渲染、時間線渲染、活動鬧鐘接駁、自動銷案、分頁切換與啟動
+// TIMERS.JS：計時器輸入、主畫面渲染（含士兵反推與等職位提示）、時間線、冷卻暫緩與啟動
 // ==========================================
 
 function onTimerInputFocus(inputEl) {
@@ -121,16 +121,37 @@ function handleTimerArrowNav(event, prevIdStr, nextIdStr, accId, category, id, f
     }
 }
 
-function startTimer(accId, category, id) {
+function fillGridReverseInputs(accId, id, d, h, m) {
+    isTimerInputEditing = false;
+    const item = store[accId]?.soldiers?.find(it => it.id === id);
+    if (!item) return;
+    item.d = d;
+    item.h = h;
+    item.m = m;
+
+    const dEl = document.getElementById(`in_d_${accId}_soldiers_${id}`);
+    const hEl = document.getElementById(`in_h_${accId}_soldiers_${id}`);
+    const mEl = document.getElementById(`in_m_${accId}_soldiers_${id}`);
+    if (dEl) dEl.value = String(d);
+    if (hEl) hEl.value = formatPad(h);
+    if (mEl) {
+        mEl.value = formatPad(m);
+        mEl.focus();
+        mEl.select();
+    }
+    saveState();
+}
+
+function startTimer(accId, category, id, options = {}) {
     isTimerInputEditing = false;
     ensureAudioContextUnlocked();
     const item = store[accId][category].find(it => it.id === id);
-    if (!item) return;
+    if (!item) return { started: false, resolvedCooldownEvent: null };
 
     const totalMs = ((item.d * 24 + item.h) * 60 + item.m) * 60 * 1000;
     if (totalMs <= 0) {
         alert('請先輸入倒數時間！');
-        return;
+        return { started: false, resolvedCooldownEvent: null };
     }
 
     const endDate = new Date(getAccurateNow().getTime() + totalMs);
@@ -143,14 +164,20 @@ function startTimer(accId, category, id) {
         autoSyncJobFromTimer(accId, 'tech', endDate);
     }
 
-    // 主畫面直接開新一輪時，同步將對應類別（同格）未完成待辦標記為已完成並停響
     if (typeof autoResolveTodosForAction === 'function') {
         autoResolveTodosForAction(accId, [category], id);
+    }
+
+    let resolvedCooldownEvent = null;
+    if (!options.skipCooldownResolve && typeof resolveCooldownPendingAfterTimerStart === 'function') {
+        resolvedCooldownEvent = resolveCooldownPendingAfterTimerStart(accId, category);
     }
 
     renderGrid();
     updateTimeline(true);
     saveState();
+
+    return { started: true, resolvedCooldownEvent };
 }
 
 function startPresetTimer(accId, category, id, d, h, m) {
@@ -266,6 +293,23 @@ function renderTimerRow(accId, category, item, index, isMulti) {
                 <button class="btn-preset" onclick="startPresetTimer('${accId}','sunlight',${item.id},0,8,0)">▶ 8小時整</button>
             </div>
         `;
+    } else if (!isRunning && (category === 'soldiers' || category === 'tech')) {
+        const waitJob = typeof getWaitJobForTimerEnd === 'function' ? getWaitJobForTimerEnd(accId, category, now) : null;
+        if (waitJob) {
+            presetHtml = `
+                <div class="timer-reverse-hint wait">⏳ 等緊 ${waitJob.timeStr} 職位（${Math.ceil(waitJob.diffMs / 60000)} 分後）開${category === 'soldiers' ? '練' : '研'}</div>
+            `;
+        } else if (category === 'soldiers' && typeof getSoldierReversePlan === 'function') {
+            const revPlan = getSoldierReversePlan(accId, null, now);
+            if (revPlan) {
+                presetHtml = `
+                    <div class="timer-reverse-hint">
+                        <span>🎯 趕 ${revPlan.jobTimeHM}：練 <strong>${revPlan.rangeText}</strong></span>
+                        <button type="button" class="btn-fill-reverse" onclick="fillGridReverseInputs('${accId}', ${item.id}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入</button>
+                    </div>
+                `;
+            }
+        }
     }
 
     if (isRunning) {
@@ -534,7 +578,7 @@ function updateTimeline(force = false) {
     techJobsEl.innerHTML = renderJobColumn('tech');
 }
 
-// 每秒倒數、到期通知、10 分鐘冷卻結束推播與過期自動解鎖
+// 每秒倒數、到期通知（含 30 分內等職位免入待辦）、T+0 職位響鬧與 T+10 冷卻智能暫緩
 function tickTimers() {
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
         return;
@@ -573,15 +617,42 @@ function tickTimers() {
                     const isRecentCompletion = (nowMs - endMs) < 30 * 60 * 1000;
                     if (isRecentCompletion && !triggeredEventKeys.has(evKey)) {
                         triggeredEventKeys.add(evKey);
-                        pushNotificationEvent({
-                            id: evKey,
-                            accId: acc.id,
-                            category: cat,
-                            itemId: it.id,
-                            message: `[${accName}] ${catNames[cat]} 已完成！`,
-                            timestamp: nowMs,
-                            unread: true
-                        }, true);
+
+                        const waitJob = (cat === 'soldiers' || cat === 'tech') && typeof getWaitJobForTimerEnd === 'function'
+                            ? getWaitJobForTimerEnd(acc.id, cat, now)
+                            : null;
+
+                        if (waitJob) {
+                            pushNotificationEvent({
+                                id: evKey,
+                                accId: acc.id,
+                                category: 'wait_job',
+                                gentle: true,
+                                title: `⏳ 等緊 ${waitJob.timeStr} 職位｜${accName}`,
+                                message: `[${accName}] ${catNames[cat]} 已完成，等緊 ${waitJob.timeStr} 職位開下一輪！`,
+                                timestamp: nowMs,
+                                unread: false
+                            }, true);
+                        } else {
+                            let extraNote = '';
+                            if (cat === 'soldiers') {
+                                const revPlan = typeof getSoldierReversePlan === 'function'
+                                    ? getSoldierReversePlan(acc.id, null, now)
+                                    : null;
+                                extraNote = revPlan
+                                    ? `（🎯 趕 ${revPlan.jobTimeHM} 職位：建議練 ${revPlan.rangeText}）`
+                                    : `（⚠️ 尚未約職位，點擊可揀時段反推）`;
+                            }
+                            pushNotificationEvent({
+                                id: evKey,
+                                accId: acc.id,
+                                category: cat,
+                                itemId: it.id,
+                                message: `[${accName}] ${catNames[cat]} 已完成！${extraNote}`,
+                                timestamp: nowMs,
+                                unread: true
+                            }, true);
+                        }
                     }
                 }
             });
@@ -600,6 +671,7 @@ function tickTimers() {
                 frontCdEl.innerText = formatJobCountdownShort(diff);
             }
 
+            // T+0 職位時間已到：唔入待辦，只響鈴＋彈桌面通知，點擊直接開新一輪訓練/研究
             if (job.conf && diff <= 0 && diff > -10 * 60 * 1000) {
                 const jKey = `job_${acc.id}_${job.type}_${jobMs}`;
                 if (!triggeredEventKeys.has(jKey)) {
@@ -608,28 +680,44 @@ function tickTimers() {
                         id: jKey,
                         accId: acc.id,
                         category: `job_${job.type}`,
-                        message: `[${accName}] ${job.label}預約時間 (${formatTimeHM(job.date)}) 已到！`,
+                        title: `🏛️ ${job.label}已到｜${accName}`,
+                        message: `[${accName}] ${job.label} (${formatTimeHM(job.date)}) 已到！點擊直接開新一輪`,
                         timestamp: nowMs,
-                        unread: true
+                        unread: false
                     }, true);
                 }
             }
 
+            // T+10 冷卻結束：若冇進行中隊列或隊列快完（兵 30 分／科 60 分），先暫緩唔催
             if (job.conf && nowMs - jobMs >= 10 * 60 * 1000 && nowMs - jobMs < 24 * 3600 * 1000) {
                 const cdKey = `cooldown_${acc.id}_${job.type}_${jobMs}`;
                 if (!triggeredEventKeys.has(cdKey)) {
                     triggeredEventKeys.add(cdKey);
-                    const activeEnd = getLatestActiveCategoryEndDate(acc.id, job.cat);
-                    const recSlot = activeEnd ? getRecommendedJobSlotFromDate(activeEnd) : null;
-                    pushNotificationEvent({
-                        id: cdKey,
-                        accId: acc.id,
-                        category: `cooldown_${job.type}`,
-                        recommendedTime: recSlot ? formatTimeHM(recSlot) : '',
-                        message: `[${accName}] ${job.label} 10 分鐘冷卻已結束，可重新預約！`,
-                        timestamp: nowMs,
-                        unread: true
-                    }, true);
+                    const deferInfo = typeof shouldDeferCooldownNotification === 'function'
+                        ? shouldDeferCooldownNotification(acc.id, job.type, now)
+                        : { defer: false };
+
+                    if (deferInfo.defer && typeof setCooldownPending === 'function') {
+                        setCooldownPending(acc.id, job.type, {
+                            cdKey,
+                            jobMs,
+                            deferUntilMs: deferInfo.deferUntilMs
+                        });
+                    } else if (typeof buildCooldownEventPayload === 'function') {
+                        pushNotificationEvent(buildCooldownEventPayload(acc.id, job.type, cdKey, nowMs), true);
+                    } else {
+                        const activeEnd = getLatestActiveCategoryEndDate(acc.id, job.cat);
+                        const recSlot = activeEnd ? getRecommendedJobSlotFromDate(activeEnd) : null;
+                        pushNotificationEvent({
+                            id: cdKey,
+                            accId: acc.id,
+                            category: `cooldown_${job.type}`,
+                            recommendedTime: recSlot ? formatTimeHM(recSlot) : '',
+                            message: `[${accName}] ${job.label} 10 分鐘冷卻已結束，可重新預約！`,
+                            timestamp: nowMs,
+                            unread: true
+                        }, true);
+                    }
                 }
             }
         });
@@ -637,6 +725,10 @@ function tickTimers() {
 
     if (typeof unlockExpiredJobsIfNeeded === 'function' && unlockExpiredJobsIfNeeded(now)) {
         anyStateChanged = true;
+    }
+
+    if (typeof tickCooldownPendingNotifications === 'function') {
+        tickCooldownPendingNotifications(now);
     }
 
     const activeEl = document.activeElement;
@@ -649,7 +741,6 @@ function tickTimers() {
 
     updateTimeline(false);
 
-    // 每秒同時掃描⚔️活動鬧鐘（背景亦會準時響）
     if (typeof tickEventAlarms === 'function') {
         tickEventAlarms();
     }
@@ -808,6 +899,7 @@ function init() {
     startSplashLoader();
     updateNotifBadgeUI();
     loadNotifHistory();
+    if (typeof loadCooldownPendingState === 'function') loadCooldownPendingState();
     loadLocalBackups();
     if (typeof initGiftcodeSync === 'function') initGiftcodeSync();
     if (typeof initEventsAlarm === 'function') initEventsAlarm();
@@ -817,6 +909,7 @@ function init() {
 
     setupFirebaseListeners();
     if (typeof initNotifCloudSync === 'function') initNotifCloudSync();
+    if (typeof initCooldownPendingSync === 'function') initCooldownPendingSync();
     setupAutoTimeSync();
     fetchAllProfiles();
 
