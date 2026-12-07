@@ -720,7 +720,7 @@ select:disabled {
 .flower-seq-badge.mini {
     width: 17px;
     height: 17px;
-    font-size: 10px;
+    font-size: 12px;
     flex-shrink: 0;
 }
 
