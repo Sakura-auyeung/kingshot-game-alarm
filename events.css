@@ -1,5 +1,5 @@
 /* ==========================================
-   EVENTS.CSS：⚔️ 活動鬧鐘 3 大區（777 / TER / 個人活動）、圖像化點亮與拖拉頭像
+   EVENTS.CSS：⚔️ 活動鬧鐘 3 大區（777 / TER / 個人活動）、純手打日期時間框與拖拉頭像
    ========================================== */
 .events-view {
     display: none;
@@ -281,18 +281,22 @@
     flex-wrap: wrap;
 }
 
+/* 純數字手打日期與時間輸入框（無原生時鐘／日曆圖示及藍底分段） */
 .ev-date-input {
     height: 26px;
-    padding: 1px 5px;
+    padding: 1px 6px;
     border-radius: 8px;
     border: 1.5px solid #DFCBB5;
     background: #FFFDF9;
     font-family: var(--font-body);
     font-size: 11.5px;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
     color: var(--cocoa);
-    width: 110px;
+    width: 92px;
     box-sizing: border-box;
+    transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .ev-time-input,
@@ -305,12 +309,28 @@
     font-family: var(--font-body);
     font-size: 11.5px;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
     color: var(--cocoa);
     box-sizing: border-box;
+    transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .ev-time-input {
-    width: 78px;
+    width: 58px;
+    text-align: center;
+}
+
+.ev-date-input:focus,
+.ev-time-input:focus {
+    outline: none;
+    border-color: #4A90E2;
+    box-shadow: 0 0 0 2px rgba(74, 144, 226, 0.2);
+}
+
+.ev-date-input::placeholder,
+.ev-time-input::placeholder {
+    color: #B7A492;
+    font-weight: 600;
 }
 
 .ev-time-select {
