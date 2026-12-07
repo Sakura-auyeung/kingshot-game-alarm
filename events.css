@@ -1,5 +1,5 @@
 /* ==========================================
-   EVENTS.CSS：⚔️ 活動鬧鐘 3 大區（777 / TER / 個人活動）、純手打日期時間框與拖拉頭像
+   EVENTS.CSS：⚔️ 活動鬧鐘 3 大區（777 / TER / 個人活動）、無框大圖示、MM-DD 精簡框與 Cesares 雙模式
    ========================================== */
 .events-view {
     display: none;
@@ -99,7 +99,7 @@
 /* 3 大區網格 */
 .events-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 18px;
     align-items: start;
 }
@@ -125,7 +125,7 @@
     border-color: #F3C4B8;
 }
 
-/* 右側第 3 區（個人活動：截然不同嘅淺霧藍紫底色） */
+/* 右側第 3 區（個人活動：淺霧藍紫底色） */
 .ev-column.col-personal {
     background: linear-gradient(180deg, #F1F6FF 0%, #E7F0FF 100%);
     border-color: #BFD4F7;
@@ -206,20 +206,20 @@
     border: 2.5px solid #1D4E89 !important;
 }
 
-.ev-card-main-row {
+/* 上層：無框大圖示 ＋ 活動標題／HK 時間 ＋ 人頭 */
+.ev-card-top {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 8px;
 }
 
 .ev-icon-btn {
     position: relative;
     width: 46px;
     height: 46px;
-    border-radius: 12px;
-    border: 1.5px solid #EFE2D2;
-    background: #FFFDF9;
-    padding: 3px;
+    border: none;
+    background: transparent;
+    padding: 0;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -229,24 +229,25 @@
 }
 
 .ev-icon-btn:hover {
-    transform: scale(1.05);
+    transform: scale(1.06);
 }
 
 .ev-icon-btn img {
     width: 100%;
     height: 100%;
     object-fit: contain;
+    filter: drop-shadow(0 2px 4px rgba(92, 61, 46, 0.16));
     transition: opacity 0.2s, filter 0.2s;
 }
 
 .ev-card:not(.has-lit) .ev-icon-btn img {
-    opacity: 0.72;
+    opacity: 0.78;
 }
 
 .ev-icon-corner-badge {
     position: absolute;
-    right: -4px;
-    bottom: -4px;
+    right: -3px;
+    bottom: -3px;
     min-width: 18px;
     height: 18px;
     padding: 0 4px;
@@ -266,62 +267,99 @@
     background: #BFB1A3;
 }
 
-.ev-center-inputs {
+.ev-title-col {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
 }
 
+.ev-card-title {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: var(--cocoa);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ev-meta-line {
+    font-size: 11.5px;
+    color: var(--cocoa-light);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 下層：日期 / 時間 / 時區 齊頭並排不折行 */
 .ev-datetime-line {
     display: flex;
     align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 6px;
+    flex-wrap: nowrap;
+    padding-top: 7px;
+    border-top: 1.5px dashed rgba(92, 61, 46, 0.12);
 }
 
-/* 純數字手打日期與時間輸入框（無原生時鐘／日曆圖示及藍底分段） */
-.ev-date-input {
-    height: 26px;
-    padding: 1px 6px;
-    border-radius: 8px;
-    border: 1.5px solid #DFCBB5;
-    background: #FFFDF9;
-    font-family: var(--font-body);
-    font-size: 11.5px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-    color: var(--cocoa);
-    width: 92px;
-    box-sizing: border-box;
-    transition: border-color 0.15s, box-shadow 0.15s;
+.col-personal .ev-datetime-line {
+    border-top-color: rgba(45, 90, 160, 0.14);
 }
 
+/* 純數字手打日期（MM-DD）與時間輸入框 */
+.ev-date-input,
 .ev-time-input,
 .ev-time-select {
-    height: 26px;
-    padding: 1px 6px;
-    border-radius: 8px;
+    height: 27px;
+    padding: 1px 7px;
+    border-radius: 999px;
     border: 1.5px solid #DFCBB5;
     background: #FFFDF9;
     font-family: var(--font-body);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--cocoa);
     box-sizing: border-box;
     transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.ev-date-input {
+    width: 64px;
+    text-align: center;
+    flex-shrink: 0;
 }
 
 .ev-time-input {
-    width: 58px;
+    width: 60px;
     text-align: center;
+    flex-shrink: 0;
+}
+
+.ev-time-select {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+}
+
+.ev-date-input.compact {
+    width: 54px;
+    height: 24px;
+    padding: 0 5px;
+    font-size: 11.5px;
+}
+
+.ev-time-input.compact {
+    width: 52px;
+    height: 24px;
+    padding: 0 5px;
+    font-size: 11.5px;
 }
 
 .ev-date-input:focus,
-.ev-time-input:focus {
+.ev-time-input:focus,
+.ev-time-select:focus {
     outline: none;
     border-color: #4A90E2;
     box-shadow: 0 0 0 2px rgba(74, 144, 226, 0.2);
@@ -333,18 +371,14 @@
     font-weight: 600;
 }
 
-.ev-time-select {
-    max-width: 115px;
-}
-
 .ev-tz-btn {
-    height: 24px;
-    padding: 0 7px;
+    height: 26px;
+    padding: 0 9px;
     border-radius: 999px;
     border: 1.5px solid #D9C3AC;
     background: #FAF3E8;
     color: var(--cocoa);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 800;
     cursor: pointer;
     flex-shrink: 0;
@@ -363,54 +397,27 @@
     color: #9A4A00;
 }
 
-.ev-meta-line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    font-size: 11px;
-    color: var(--cocoa-light);
-    font-weight: 600;
-    flex-wrap: wrap;
-}
-
-.ev-cd-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px 6px;
-    border-radius: 6px;
-    background: linear-gradient(180deg, transparent 36%, #FFF078 36%, #FFE352 94%, transparent 94%);
-    color: var(--cocoa);
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-}
-
-.ev-cd-chip.running {
-    background: #FFE8D6;
-    color: #B43C00;
-}
-
-.ev-cd-chip.idle {
-    background: transparent;
-    color: #9E8E7E;
-    font-weight: 600;
+.ev-tz-btn.compact {
+    height: 24px;
+    padding: 0 7px;
+    font-size: 10.5px;
 }
 
 /* 人頭拖拉與點亮區 */
 .ev-avatar-zone {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 4px 6px;
-    border-radius: 12px;
+    gap: 4px;
+    padding: 3px 5px;
+    border-radius: 999px;
     border: 1.5px dashed transparent;
-    background: rgba(248, 242, 234, 0.72);
+    background: rgba(248, 242, 234, 0.78);
     flex-shrink: 0;
     transition: border-color 0.15s, background 0.15s;
 }
 
 .col-personal .ev-avatar-zone {
-    background: rgba(235, 243, 255, 0.8);
+    background: rgba(235, 243, 255, 0.85);
 }
 
 .ev-avatar-zone.drag-over {
@@ -420,8 +427,8 @@
 
 .ev-avatar-btn {
     position: relative;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
     padding: 0;
     border: 2px dashed #C7B7A6;
@@ -465,8 +472,8 @@
 
 /* 展開／收起控制列（Cesares Fury & Eternity's Reach） */
 .ev-expand-btn {
-    height: 24px;
-    padding: 0 8px;
+    height: 25px;
+    padding: 0 9px;
     border-radius: 999px;
     border: 1.5px solid #DFCBB5;
     background: #FAF3E8;
@@ -474,6 +481,7 @@
     font-size: 11px;
     font-weight: 700;
     cursor: pointer;
+    flex-shrink: 0;
     white-space: nowrap;
 }
 
@@ -495,16 +503,74 @@
     border-top: 1.5px dashed rgba(92, 61, 46, 0.15);
 }
 
-/* Cesares Fury 5 層子行 */
-.ev-cesares-row {
+.col-personal .ev-drawer {
+    border-top-color: rgba(45, 90, 160, 0.18);
+}
+
+/* Cesares Fury 工具列：LV1-5 藥丸開關 ＋ 統一/分開切換掣 */
+.ev-cesares-toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ev-cesares-pills {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.ev-lv-pill {
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1.5px solid #DFCBB5;
+    background: #FFFFFF;
+    color: var(--cocoa-light);
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.ev-lv-pill.checked {
+    border-color: #FF8A3D;
+    background: #FFF0DB;
+    color: #9A4A00;
+}
+
+.ev-mode-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1.5px solid #D9C3AC;
+    background: #FFFFFF;
+    color: var(--cocoa);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.ev-mode-btn.active {
+    border-color: #9EC0F8;
+    background: #E9F2FF;
+    color: #214B8F;
+}
+
+/* Cesares Fury 5 層獨立單行（分開時間模式） */
+.ev-cesares-row {
+    display: flex;
+    align-items: center;
     gap: 5px;
-    padding: 5px 7px;
+    padding: 4px 7px;
     border-radius: 10px;
     background: #FFF9F1;
     border: 1px solid #EFE0CC;
+    flex-wrap: nowrap;
 }
 
 .ev-cesares-row.checked {
@@ -520,12 +586,13 @@
     font-weight: 800;
     color: var(--cocoa);
     cursor: pointer;
-    min-width: 48px;
+    min-width: 44px;
+    flex-shrink: 0;
 }
 
 .ev-lv-check-label input[type="checkbox"] {
-    width: 15px;
-    height: 15px;
+    width: 14px;
+    height: 14px;
     accent-color: #FF8A3D;
     cursor: pointer;
 }
@@ -534,8 +601,16 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+}
+
+.ev-hkt-inline {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 700;
+    color: #365B96;
+    white-space: nowrap;
 }
 
 /* Eternity's Reach 5 時段子行 */
@@ -557,15 +632,9 @@
 
 .ev-er-slot-left {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
-
-.ev-er-slot-top {
-    display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
+    min-width: 0;
 }
 
 @media (max-width: 1080px) {
