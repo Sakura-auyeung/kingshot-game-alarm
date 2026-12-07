@@ -1,5 +1,5 @@
 // ==========================================
-// EVENTS.JS：⚔️ 活動鬧鐘 3 大區（777 / TER / 個人活動）、純手打日期時間、點亮與拖拉互斥、自動跳日與兩段響鬧
+// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、無框大圖示兩層排版、MM-DD 精簡手打、Cesares 統一/分開雙模式、頂部合併顯示
 // ==========================================
 
 const EVENTS_STORAGE_KEY = 'kingshot_events_alarm_v1';
@@ -7,9 +7,9 @@ const EVENTS_DB_PATH = 'events_v1';
 
 const EV_ALLIANCES = ['777', 'ter'];
 
-// 佔位固定時段（UTC），之後你有實際遊戲時段可直接改呢幾行陣列
+// 活動時段設定（UTC）；Swordland 已為正式投票時段，其餘佔位可隨時替換
 const EV_PLACEHOLDER_SLOTS = {
-    swordland: ['02:00', '09:00', '14:00', '19:00', '21:00'],
+    swordland: ['02:00', '12:00', '14:00', '19:00'],
     tac: ['02:00', '09:00', '14:00', '19:00', '21:00'],
     eternity: ['01:00', '06:00', '12:00', '18:00', '22:00']
 };
@@ -33,6 +33,7 @@ function evCreateDefaultAllianceBlock(allianceKey) {
         cesares: {
             lit: [],
             expanded: false,
+            splitMode: false,
             levels: [1, 2, 3, 4, 5].map(lv => ({
                 lv,
                 checked: false,
@@ -90,9 +91,15 @@ let isEvInitDone = false;
 let evDragPayload = null;
 let evBlurRenderTimer = null;
 
-// --- 純數字手打日期（MMDD -> YYYY-MM-DD）與時間（HHMM -> HH:MM）解析器 ---
+// --- 純數字手打日期（畫面顯示 MM-DD，內部存 YYYY-MM-DD）與時間（HHMM -> HH:MM）解析器 ---
 function evToHalfWidth(str) {
     return String(str || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+}
+
+function evFormatShortDateDisplay(dateStr) {
+    if (!dateStr) return '';
+    const m = String(dateStr).match(/^\d{4}-(\d{2}-\d{2})$/);
+    return m ? m[1] : String(dateStr);
 }
 
 function evNormalizeManualDateInput(rawVal) {
@@ -107,14 +114,12 @@ function evNormalizeManualDateInput(rawVal) {
     let m = 0;
     let d = 0;
 
-    // 支援 2026-12-08 或 2026/12/08
     const fullMatch = hw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
     if (fullMatch) {
         y = Number(fullMatch[1]);
         m = Number(fullMatch[2]);
         d = Number(fullMatch[3]);
     } else {
-        // 支援 12/08 或 12-08
         const mdMatch = hw.match(/^(\d{1,2})[-/](\d{1,2})$/);
         if (mdMatch) {
             m = Number(mdMatch[1]);
@@ -130,7 +135,6 @@ function evNormalizeManualDateInput(rawVal) {
                 m = Number(digits.slice(0, 2));
                 d = Number(digits.slice(2, 4));
             } else if (digits.length === 3) {
-                // 例：125 -> 1月25日 或 12月5日，優先取 1位月+2位日（若合理）
                 const m1 = Number(digits.slice(0, 1));
                 const d1 = Number(digits.slice(1, 3));
                 if (m1 >= 1 && d1 >= 1 && d1 <= 31) {
@@ -206,25 +210,33 @@ function evScheduleSafeRender() {
     }, 160);
 }
 
-function evCommitManualDate(inputEl, scope, key, lvIdx = null) {
+function evCommitManualDate(inputEl, scope, key, lvIdx = null, syncAllLevels = false) {
     let oldVal = '';
     if (scope === 'er') oldVal = eventsState.personal.eternity.date || '';
     else if (key === 'cesares' && lvIdx !== null) oldVal = eventsState.alliances[scope].cesares.levels[lvIdx]?.date || '';
     else oldVal = eventsState.alliances[scope]?.[key]?.date || '';
 
-    const normalized = evNormalizeManualDateInput(inputEl.value);
-    if (normalized === null || normalized === '') {
-        inputEl.value = oldVal;
+    const shortOld = evFormatShortDateDisplay(oldVal);
+    if (evToHalfWidth(inputEl.value).trim() === shortOld && oldVal) {
+        inputEl.value = shortOld;
         return;
     }
 
-    inputEl.value = normalized;
-    if (normalized !== oldVal) {
+    const normalized = evNormalizeManualDateInput(inputEl.value);
+    if (normalized === null || normalized === '') {
+        inputEl.value = shortOld;
+        return;
+    }
+
+    inputEl.value = evFormatShortDateDisplay(normalized);
+    if (syncAllLevels && key === 'cesares') {
+        evUpdateCesaresUnified(scope, 'date', normalized, true);
+    } else if (normalized !== oldVal) {
         evUpdateField(scope, key, 'date', normalized, lvIdx, true);
     }
 }
 
-function evCommitManualTime(inputEl, scope, key, lvIdx = null) {
+function evCommitManualTime(inputEl, scope, key, lvIdx = null, syncAllLevels = false) {
     let oldVal = '';
     if (scope === 'er' && lvIdx !== null) oldVal = eventsState.personal.eternity.slots[lvIdx]?.time || '';
     else if (key === 'cesares' && lvIdx !== null) oldVal = eventsState.alliances[scope].cesares.levels[lvIdx]?.time || '';
@@ -238,16 +250,15 @@ function evCommitManualTime(inputEl, scope, key, lvIdx = null) {
     }
 
     inputEl.value = normalized;
-    if (normalized !== oldVal) {
+    if (syncAllLevels && key === 'cesares') {
+        evUpdateCesaresUnified(scope, 'time', normalized, true);
+    } else if (normalized !== oldVal) {
         evUpdateField(scope, key, 'time', normalized, lvIdx, true);
     }
 }
 
 function evHandleManualKeydown(event, inputEl) {
-    if (event.key === 'Enter') {
-        event.preventDefault();
-        inputEl.blur();
-    } else if (event.key === 'Escape') {
+    if (event.key === 'Enter' || event.key === 'Escape') {
         event.preventDefault();
         inputEl.blur();
     }
@@ -344,6 +355,16 @@ function evGetAccountLabel(accId) {
     return typeof getDisplayAccountName === 'function' ? getDisplayAccountName(accId) : accId.toUpperCase();
 }
 
+function evAreCesaresLevelsUniform(ces) {
+    if (!ces || !Array.isArray(ces.levels) || ces.levels.length === 0) return true;
+    const base = ces.levels[0];
+    return ces.levels.every(l =>
+        (l.date || '') === (base.date || '') &&
+        (l.time || '') === (base.time || '') &&
+        (l.tz || 'UTC') === (base.tz || 'UTC')
+    );
+}
+
 // --- Firebase 與本地讀寫 ---
 function evMergeWithDefaults(raw) {
     const def = evCreateDefaultState();
@@ -363,14 +384,27 @@ function evMergeWithDefaults(raw) {
             }
         });
 
+        // 清理舊佔位 Swordland 時段，確保對應正式 4 個投票時段
+        const sw = def.alliances[al].swordland;
+        const validSwTimes = EV_PLACEHOLDER_SLOTS.swordland.map(t => evConvertSlotTimeFromUtc(t, sw.tz || 'UTC'));
+        if (!validSwTimes.includes(sw.time)) {
+            sw.time = evConvertSlotTimeFromUtc(EV_PLACEHOLDER_SLOTS.swordland[2], sw.tz || 'UTC');
+        }
+
         if (srcAl.cesares) {
-            def.alliances[al].cesares.lit = Array.isArray(srcAl.cesares.lit) ? [...srcAl.cesares.lit] : [];
-            def.alliances[al].cesares.expanded = !!srcAl.cesares.expanded;
+            const cesDef = def.alliances[al].cesares;
+            cesDef.lit = Array.isArray(srcAl.cesares.lit) ? [...srcAl.cesares.lit] : [];
+            cesDef.expanded = !!srcAl.cesares.expanded;
             if (Array.isArray(srcAl.cesares.levels)) {
-                def.alliances[al].cesares.levels = def.alliances[al].cesares.levels.map((lvDef, idx) => {
+                cesDef.levels = cesDef.levels.map((lvDef, idx) => {
                     const srcLv = srcAl.cesares.levels[idx] || {};
                     return { ...lvDef, ...srcLv, lv: idx + 1, checked: !!srcLv.checked };
                 });
+            }
+            if (typeof srcAl.cesares.splitMode === 'boolean') {
+                cesDef.splitMode = srcAl.cesares.splitMode || !evAreCesaresLevelsUniform(cesDef);
+            } else {
+                cesDef.splitMode = !evAreCesaresLevelsUniform(cesDef);
             }
         }
     });
@@ -553,7 +587,7 @@ function evOnDrop(event, targetScope, targetSubKey, zoneEl) {
     }
 }
 
-// --- 輸入與摺疊操作 ---
+// --- 輸入、Cesares 統一/分開切換與摺疊操作 ---
 function evUpdateField(scope, key, field, val, lvIdx = null, deferRender = false) {
     if (scope === 'er') {
         const er = eventsState.personal.eternity;
@@ -577,6 +611,71 @@ function evUpdateField(scope, key, field, val, lvIdx = null, deferRender = false
     } else {
         renderEventsView();
     }
+}
+
+function evUpdateCesaresUnified(al, field, val, deferRender = false) {
+    const ces = eventsState.alliances[al]?.cesares;
+    if (!ces) return;
+    ces.levels.forEach(lvObj => {
+        lvObj[field] = val;
+    });
+    evSaveState();
+    if (deferRender) {
+        evScheduleSafeRender();
+    } else {
+        renderEventsView();
+    }
+}
+
+function evToggleCesaresLevel(al, lvIdx) {
+    const lvObj = eventsState.alliances[al]?.cesares?.levels?.[lvIdx];
+    if (!lvObj) return;
+    lvObj.checked = !lvObj.checked;
+    evSaveState();
+    renderEventsView();
+}
+
+function evSetCesaresSplitMode(al, split, copyFromLv1 = false) {
+    const ces = eventsState.alliances[al]?.cesares;
+    if (!ces) return;
+    if (copyFromLv1 && ces.levels.length > 0) {
+        const base = ces.levels[0];
+        ces.levels.forEach((lvObj, i) => {
+            if (i > 0) {
+                lvObj.date = base.date;
+                lvObj.time = base.time;
+                lvObj.tz = base.tz;
+            }
+        });
+    }
+    ces.splitMode = !!split;
+    evSaveState();
+    renderEventsView();
+}
+
+function evToggleCesaresUnifiedTz(al) {
+    const ces = eventsState.alliances[al]?.cesares;
+    if (!ces || !ces.levels[0]) return;
+    const base = ces.levels[0];
+    const oldTz = base.tz || 'UTC';
+    const newTz = oldTz === 'UTC' ? 'HKT' : 'UTC';
+    const dt = evParseDateTime(base.date, base.time, oldTz);
+
+    let nextDate = base.date;
+    let nextTime = base.time;
+    if (dt) {
+        const conv = evFormatPartsInTz(dt, newTz);
+        nextDate = conv.dateStr;
+        nextTime = conv.timeStr;
+    }
+
+    ces.levels.forEach(lvObj => {
+        lvObj.tz = newTz;
+        lvObj.date = nextDate;
+        lvObj.time = nextTime;
+    });
+    evSaveState();
+    renderEventsView();
 }
 
 function evToggleTz(scope, key, lvIdx = null) {
@@ -673,6 +772,7 @@ function evCollectActiveEntries() {
                     id: `${al}_cesares_lv${lvObj.lv}`,
                     scope: al,
                     key: 'cesares',
+                    lv: lvObj.lv,
                     lvIdx: idx,
                     groupLabel: alLabel,
                     title: `Cesares Fury LV${lvObj.lv}`,
@@ -711,7 +811,56 @@ function evCollectActiveEntries() {
     return entries;
 }
 
-// --- 每秒背景倒數、前 5 分 / 0 分響鬧（帶活動圖示）、打完自動熄燈與跳日 ---
+// 頂部顯示專用：把同聯盟、同開打時間的 Cesares Fury LV1-5 合併為一粒
+function evFormatLevelList(lvs) {
+    const sorted = [...new Set(lvs)].sort((a, b) => a - b);
+    const parts = [];
+    let i = 0;
+    while (i < sorted.length) {
+        const start = sorted[i];
+        let end = start;
+        while (i + 1 < sorted.length && sorted[i + 1] === end + 1) {
+            end = sorted[i + 1];
+            i++;
+        }
+        parts.push(start === end ? `${start}` : `${start}–${end}`);
+        i++;
+    }
+    return `LV${parts.join(',')}`;
+}
+
+function evBuildUpcomingDisplayItems(entries) {
+    const grouped = [];
+    const cesMap = new Map();
+
+    entries.forEach(ent => {
+        if (ent.key === 'cesares') {
+            const gKey = `${ent.scope}_${ent.startDate.getTime()}_${ent.lit.join(',')}`;
+            if (cesMap.has(gKey)) {
+                const grp = cesMap.get(gKey);
+                grp.lvs.push(ent.lv);
+                grp.title = `Cesares Fury ${evFormatLevelList(grp.lvs)}`;
+            } else {
+                const grp = {
+                    ...ent,
+                    displayId: gKey,
+                    lvs: [ent.lv]
+                };
+                cesMap.set(gKey, grp);
+                grouped.push(grp);
+            }
+        } else {
+            grouped.push({
+                ...ent,
+                displayId: ent.id
+            });
+        }
+    });
+
+    return grouped;
+}
+
+// --- 每秒背景倒數、前 5 分 / 0 分響鬧、打完自動熄燈與跳日 ---
 function tickEventAlarms() {
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) return;
 
@@ -720,26 +869,20 @@ function tickEventAlarms() {
     let changed = false;
 
     const entries = evCollectActiveEntries();
+    const displayItems = evBuildUpcomingDisplayItems(entries);
+
+    displayItems.forEach(item => {
+        const diff = item.startDate.getTime() - nowMs;
+        const topCdEl = document.getElementById(`ev_top_cd_${item.displayId}`);
+        if (topCdEl) {
+            topCdEl.innerText = diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中';
+        }
+    });
 
     entries.forEach(ent => {
         const startMs = ent.startDate.getTime();
         const endMs = startMs + ent.durationMin * 60 * 1000;
         const diff = startMs - nowMs;
-
-        const cdEl = document.getElementById(`ev_cd_${ent.id}`);
-        if (cdEl) {
-            if (diff > 0) {
-                cdEl.className = 'ev-cd-chip';
-                cdEl.innerText = `還有 ${evFormatShortCountdown(diff)}`;
-            } else if (nowMs < endMs) {
-                cdEl.className = 'ev-cd-chip running';
-                cdEl.innerText = '🔥 進行中';
-            }
-        }
-        const topCdEl = document.getElementById(`ev_top_cd_${ent.id}`);
-        if (topCdEl) {
-            topCdEl.innerText = diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中';
-        }
 
         const whoNames = ent.lit.map(id => evGetAccountLabel(id)).join('、');
         const hktInfo = evFormatPartsInTz(ent.startDate, 'HKT');
@@ -754,7 +897,6 @@ function tickEventAlarms() {
             icon: ent.icon
         };
 
-        // 1) 開打前 5 分鐘響鬧（帶活動 ICON，唔入待辦）
         if (diff > 0 && diff <= 5 * 60 * 1000) {
             const preKey = `ev_${ent.id}_pre5_${startMs}`;
             if (typeof triggeredEventKeys !== 'undefined' && !triggeredEventKeys.has(preKey)) {
@@ -775,7 +917,6 @@ function tickEventAlarms() {
             }
         }
 
-        // 2) 準時 0 分鐘開打響鬧（帶活動 ICON，唔入待辦）
         if (diff <= 0 && diff > -10 * 60 * 1000) {
             const startKey = `ev_${ent.id}_start_${startMs}`;
             if (typeof triggeredEventKeys !== 'undefined' && !triggeredEventKeys.has(startKey)) {
@@ -796,7 +937,6 @@ function tickEventAlarms() {
             }
         }
 
-        // 3) 活動完結（開始＋時長）自動處理熄燈與跳日
         if (nowMs >= endMs) {
             if (ent.scope === '777' || ent.scope === 'ter') {
                 const block = eventsState.alliances[ent.scope];
@@ -894,20 +1034,11 @@ function evRenderAvatarButtons(scope, subKey, litList) {
     `;
 }
 
-function evRenderMetaLine(entryId, startDate, tz, litCount, now) {
-    if (litCount === 0) {
-        return `<span>點亮人頭即啟用鬧鐘</span><span class="ev-cd-chip idle">未啟用</span>`;
-    }
-    if (!startDate) {
-        return `<span>請填齊日期及時間</span><span class="ev-cd-chip idle">待設定</span>`;
-    }
+function evRenderSimpleMetaText(startDate, litCount) {
+    if (litCount === 0) return `點亮右側頭像即啟用`;
+    if (!startDate) return `請填齊日期與時間`;
     const hkt = evFormatPartsInTz(startDate, 'HKT');
-    const diff = startDate.getTime() - now.getTime();
-    const hktText = `🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr}`;
-    const cdHtml = diff > 0
-        ? `<span class="ev-cd-chip" id="ev_cd_${entryId}">還有 ${evFormatShortCountdown(diff)}</span>`
-        : `<span class="ev-cd-chip running" id="ev_cd_${entryId}">🔥 進行中</span>`;
-    return `<span>${hktText}</span>${cdHtml}`;
+    return `🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr}`;
 }
 
 function evRenderAllianceColumn(al, now) {
@@ -926,10 +1057,12 @@ function evRenderAllianceColumn(al, now) {
         let timeInputHtml = '';
         if (isDropdown) {
             const baseSlots = EV_PLACEHOLDER_SLOTS[key];
+            const isConfirmed = (key === 'swordland');
             const optionsHtml = baseSlots.map((utcT, idx) => {
                 const dispT = evConvertSlotTimeFromUtc(utcT, obj.tz);
                 const selected = obj.time === dispT ? 'selected' : '';
-                return `<option value="${dispT}" ${selected}>${dispT} (佔位${idx + 1})</option>`;
+                const label = isConfirmed ? dispT : `${dispT} (佔位${idx + 1})`;
+                return `<option value="${dispT}" ${selected}>${label}</option>`;
             }).join('');
             timeInputHtml = `
                 <select class="ev-time-select" onchange="evUpdateField('${al}', '${key}', 'time', this.value)">
@@ -951,26 +1084,27 @@ function evRenderAllianceColumn(al, now) {
                 ondragover="evOnDragOver(event, this.querySelector('.ev-avatar-zone'))"
                 ondragleave="evOnDragLeave(this.querySelector('.ev-avatar-zone'))"
                 ondrop="evOnDrop(event, '${al}', '${key}', this.querySelector('.ev-avatar-zone'))">
-                <div class="ev-card-main-row">
-                    <div class="ev-icon-btn" title="${meta.title}" onclick="evToggleAvatar('${al}', '${key}', 'z')">
+                <div class="ev-card-top">
+                    <button type="button" class="ev-icon-btn" title="${meta.title}" onclick="evToggleAvatar('${al}', '${key}', 'z')">
                         <img src="${meta.icon}" alt="${meta.title}">
-                    </div>
-                    <div class="ev-center-inputs">
-                        <div class="ev-datetime-line">
-                            <input type="text" inputmode="numeric" class="ev-date-input" value="${obj.date || ''}"
-                                placeholder="MMDD" maxlength="10" title="直打 4 碼月日（例：1208 ➔ 2026-12-08）"
-                                onfocus="this.select()"
-                                onkeydown="evHandleManualKeydown(event, this)"
-                                onblur="evCommitManualDate(this, '${al}', '${key}')">
-                            ${timeInputHtml}
-                            <button type="button" class="ev-tz-btn ${obj.tz === 'HKT' ? 'hkt' : 'utc'}"
-                                onclick="evToggleTz('${al}', '${key}')">${obj.tz}</button>
-                        </div>
-                        <div class="ev-meta-line">
-                            ${evRenderMetaLine(`${al}_${key}`, startDate, obj.tz, lit.length, now)}
-                        </div>
+                    </button>
+                    <div class="ev-title-col">
+                        <div class="ev-card-title">${meta.title}</div>
+                        <div class="ev-meta-line">${evRenderSimpleMetaText(startDate, lit.length)}</div>
                     </div>
                     ${evRenderAvatarButtons(al, key, lit)}
+                </div>
+                <div class="ev-datetime-line">
+                    <input type="text" inputmode="numeric" class="ev-date-input"
+                        value="${evFormatShortDateDisplay(obj.date)}"
+                        placeholder="MMDD" maxlength="10"
+                        title="完整日期 ${obj.date || ''} · 直打 4 碼月日（例：1208）"
+                        onfocus="this.select()"
+                        onkeydown="evHandleManualKeydown(event, this)"
+                        onblur="evCommitManualDate(this, '${al}', '${key}')">
+                    ${timeInputHtml}
+                    <button type="button" class="ev-tz-btn ${obj.tz === 'HKT' ? 'hkt' : 'utc'}"
+                        onclick="evToggleTz('${al}', '${key}')">${obj.tz}</button>
                 </div>
             </div>
         `;
@@ -980,92 +1114,140 @@ function evRenderAllianceColumn(al, now) {
     const cesLit = ces.lit || [];
     const cesHasLit = cesLit.length > 0;
     const checkedLevels = ces.levels.filter(l => l.checked);
+    const isSplit = !!ces.splitMode || !evAreCesaresLevelsUniform(ces);
 
     let nextCesDate = null;
-    let nextCesLv = null;
+    const checkedLvNums = [];
     checkedLevels.forEach(l => {
+        checkedLvNums.push(l.lv);
         const dt = evParseDateTime(l.date, l.time, l.tz);
         if (dt && (!nextCesDate || dt < nextCesDate)) {
             nextCesDate = dt;
-            nextCesLv = l;
         }
     });
     const cesDueClass = (cesHasLit && nextCesDate) ? evGetDueClass(nextCesDate, now) : '';
 
-    let cesMetaHtml = '';
-    if (!cesHasLit) {
-        cesMetaHtml = `<span>點亮人頭展開 LV1–LV5</span><span class="ev-cd-chip idle">未啟用</span>`;
-    } else if (checkedLevels.length === 0) {
-        cesMetaHtml = `<span>請展開並勾選挑戰層數</span><span class="ev-cd-chip idle">待勾選</span>`;
-    } else if (!nextCesDate) {
-        cesMetaHtml = `<span>請設定已勾選層數時間</span><span class="ev-cd-chip idle">待設定</span>`;
-    } else {
-        const hkt = evFormatPartsInTz(nextCesDate, 'HKT');
-        const diff = nextCesDate.getTime() - now.getTime();
-        cesMetaHtml = `
-            <span>LV${nextCesLv.lv} · 🇭🇰 ${hkt.shortDate} ${hkt.timeStr}</span>
-            <span class="ev-cd-chip ${diff <= 0 ? 'running' : ''}">${diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中'}</span>
-        `;
+    let cesMetaText = '點亮頭像展開 LV1–5';
+    if (cesHasLit) {
+        if (checkedLevels.length === 0) cesMetaText = '請勾選挑戰層數';
+        else if (!nextCesDate) cesMetaText = '請填寫活動時間';
+        else {
+            const hkt = evFormatPartsInTz(nextCesDate, 'HKT');
+            const lvTag = isSplit ? `最近 ${evFormatLevelList(checkedLvNums)}` : evFormatLevelList(checkedLvNums);
+            cesMetaText = `${lvTag} · 🇭🇰 ${hkt.shortDate} ${hkt.timeStr}`;
+        }
     }
 
-    const cesDrawerHtml = ces.expanded ? `
-        <div class="ev-drawer">
-            ${ces.levels.map((lvObj, idx) => {
-                const lvDate = evParseDateTime(lvObj.date, lvObj.time, lvObj.tz);
-                const hktLv = lvDate ? evFormatPartsInTz(lvDate, 'HKT') : null;
-                return `
-                    <div class="ev-cesares-row ${lvObj.checked ? 'checked' : ''}">
-                        <label class="ev-lv-check-label">
-                            <input type="checkbox" ${lvObj.checked ? 'checked' : ''}
-                                onchange="evUpdateField('${al}', 'cesares', 'checked', this.checked, ${idx})">
-                            <span>LV${lvObj.lv}</span>
-                        </label>
-                        <div class="ev-cesares-inputs">
-                            <input type="text" inputmode="numeric" class="ev-date-input" value="${lvObj.date || ''}"
-                                placeholder="MMDD" maxlength="10" title="直打 4 碼月日（例：1208 ➔ 2026-12-08）"
-                                onfocus="this.select()"
-                                onkeydown="evHandleManualKeydown(event, this)"
-                                onblur="evCommitManualDate(this, '${al}', 'cesares', ${idx})">
-                            <input type="text" inputmode="numeric" class="ev-time-input" value="${lvObj.time || ''}"
-                                placeholder="HHMM" maxlength="5" title="直打 4 碼時間（例：1900 ➔ 19:00）"
-                                onfocus="this.select()"
-                                onkeydown="evHandleManualKeydown(event, this)"
-                                onblur="evCommitManualTime(this, '${al}', 'cesares', ${idx})">
-                            <button type="button" class="ev-tz-btn ${lvObj.tz === 'HKT' ? 'hkt' : 'utc'}"
-                                onclick="evToggleTz('${al}', 'cesares', ${idx})">${lvObj.tz}</button>
+    let cesDrawerHtml = '';
+    if (ces.expanded) {
+        if (!isSplit) {
+            const base = ces.levels[0] || { date: '', time: '', tz: 'UTC' };
+            const baseDt = evParseDateTime(base.date, base.time, base.tz);
+            const hktBase = baseDt ? evFormatPartsInTz(baseDt, 'HKT') : null;
+
+            cesDrawerHtml = `
+                <div class="ev-drawer">
+                    <div class="ev-cesares-toolbar">
+                        <div class="ev-cesares-pills">
+                            ${ces.levels.map((lvObj, idx) => `
+                                <button type="button" class="ev-lv-pill ${lvObj.checked ? 'checked' : ''}"
+                                    onclick="evToggleCesaresLevel('${al}', ${idx})">
+                                    ${lvObj.checked ? '✔ ' : ''}LV${lvObj.lv}
+                                </button>
+                            `).join('')}
                         </div>
-                        ${(cesHasLit && lvObj.checked && lvDate)
-                            ? `<span class="ev-cd-chip" id="ev_cd_${al}_cesares_lv${lvObj.lv}" title="香港 ${hktLv.shortDate} ${hktLv.timeStr}">${evFormatShortCountdown(lvDate.getTime() - now.getTime())}</span>`
-                            : ''}
+                        <button type="button" class="ev-mode-btn" title="如各層日子或時間不同，按此分開設定"
+                            onclick="evSetCesaresSplitMode('${al}', true)">分開時間</button>
                     </div>
-                `;
-            }).join('')}
-        </div>
-    ` : '';
+                    <div class="ev-datetime-line">
+                        <input type="text" inputmode="numeric" class="ev-date-input"
+                            value="${evFormatShortDateDisplay(base.date)}"
+                            placeholder="MMDD" maxlength="10"
+                            title="完整日期 ${base.date || ''} · 同步套用至 LV1–5"
+                            onfocus="this.select()"
+                            onkeydown="evHandleManualKeydown(event, this)"
+                            onblur="evCommitManualDate(this, '${al}', 'cesares', 0, true)">
+                        <input type="text" inputmode="numeric" class="ev-time-input"
+                            value="${base.time || ''}"
+                            placeholder="HHMM" maxlength="5"
+                            title="直打 4 碼時間 · 同步套用至 LV1–5"
+                            onfocus="this.select()"
+                            onkeydown="evHandleManualKeydown(event, this)"
+                            onblur="evCommitManualTime(this, '${al}', 'cesares', 0, true)">
+                        <button type="button" class="ev-tz-btn ${base.tz === 'HKT' ? 'hkt' : 'utc'}"
+                            onclick="evToggleCesaresUnifiedTz('${al}')">${base.tz}</button>
+                        ${hktBase ? `<span class="ev-hkt-inline">🇭🇰 ${hktBase.timeStr}</span>` : ''}
+                    </div>
+                </div>
+            `;
+        } else {
+            cesDrawerHtml = `
+                <div class="ev-drawer">
+                    <div class="ev-cesares-toolbar">
+                        <span style="font-size:11px; font-weight:700; color:var(--cocoa-light);">各層自訂時間</span>
+                        <button type="button" class="ev-mode-btn active" title="將 LV1 日期與時間複製到 LV2–5 並切回統一模式"
+                            onclick="evSetCesaresSplitMode('${al}', false, true)">🔗 全部套用 LV1</button>
+                    </div>
+                    ${ces.levels.map((lvObj, idx) => {
+                        const lvDate = evParseDateTime(lvObj.date, lvObj.time, lvObj.tz);
+                        const hktLv = lvDate ? evFormatPartsInTz(lvDate, 'HKT') : null;
+                        return `
+                            <div class="ev-cesares-row ${lvObj.checked ? 'checked' : ''}">
+                                <label class="ev-lv-check-label">
+                                    <input type="checkbox" ${lvObj.checked ? 'checked' : ''}
+                                        onchange="evUpdateField('${al}', 'cesares', 'checked', this.checked, ${idx})">
+                                    <span>LV${lvObj.lv}</span>
+                                </label>
+                                <div class="ev-cesares-inputs">
+                                    <input type="text" inputmode="numeric" class="ev-date-input compact"
+                                        value="${evFormatShortDateDisplay(lvObj.date)}"
+                                        placeholder="MMDD" maxlength="10"
+                                        title="完整日期 ${lvObj.date || ''}"
+                                        onfocus="this.select()"
+                                        onkeydown="evHandleManualKeydown(event, this)"
+                                        onblur="evCommitManualDate(this, '${al}', 'cesares', ${idx})">
+                                    <input type="text" inputmode="numeric" class="ev-time-input compact"
+                                        value="${lvObj.time || ''}"
+                                        placeholder="HHMM" maxlength="5"
+                                        onfocus="this.select()"
+                                        onkeydown="evHandleManualKeydown(event, this)"
+                                        onblur="evCommitManualTime(this, '${al}', 'cesares', ${idx})">
+                                    <button type="button" class="ev-tz-btn compact ${lvObj.tz === 'HKT' ? 'hkt' : 'utc'}"
+                                        onclick="evToggleTz('${al}', 'cesares', ${idx})">${lvObj.tz}</button>
+                                </div>
+                                ${hktLv ? `<span class="ev-hkt-inline">🇭🇰${hktLv.timeStr}</span>` : ''}
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+        }
+    }
 
     const cesaresCardHtml = `
         <div class="ev-card ${cesHasLit ? 'has-lit' : ''} ${cesDueClass}"
             ondragover="evOnDragOver(event, this.querySelector('.ev-avatar-zone'))"
             ondragleave="evOnDragLeave(this.querySelector('.ev-avatar-zone'))"
             ondrop="evOnDrop(event, '${al}', 'cesares', this.querySelector('.ev-avatar-zone'))">
-            <div class="ev-card-main-row">
-                <button type="button" class="ev-icon-btn" title="Cesares Fury（點擊展開 / 收起 LV1–LV5）"
+            <div class="ev-card-top">
+                <button type="button" class="ev-icon-btn" title="Cesares Fury（點擊展開 / 收起）"
                     onclick="evToggleExpand('${al}', 'cesares')">
                     <img src="${EV_ALLIANCE_META.cesares.icon}" alt="Cesares Fury">
                     <span class="ev-icon-corner-badge ${checkedLevels.length === 0 ? 'muted' : ''}">${checkedLevels.length}</span>
                 </button>
-                <div class="ev-center-inputs">
-                    <div class="ev-datetime-line" style="justify-content:space-between;">
-                        <span style="font-size:12.5px; font-weight:800; color:var(--cocoa);">Cesares Fury</span>
-                        <button type="button" class="ev-expand-btn" onclick="evToggleExpand('${al}', 'cesares')">
-                            ${ces.expanded ? '收起 ▲' : `展開 LV1–5 (${checkedLevels.length}) ▼`}
-                        </button>
-                    </div>
-                    <div class="ev-meta-line">
-                        ${cesMetaHtml}
-                    </div>
+                <div class="ev-title-col">
+                    <div class="ev-card-title">Cesares Fury</div>
+                    <div class="ev-meta-line">${cesMetaText}</div>
                 </div>
                 ${evRenderAvatarButtons(al, 'cesares', cesLit)}
+            </div>
+            <div class="ev-datetime-line" style="justify-content:space-between;">
+                <span style="font-size:11.5px; color:var(--cocoa-light); font-weight:700;">
+                    ${isSplit ? '各層獨立時間' : 'LV1–5 同步模式'}
+                </span>
+                <button type="button" class="ev-expand-btn" onclick="evToggleExpand('${al}', 'cesares')">
+                    ${ces.expanded ? '收起 ▲' : `展開 (${checkedLevels.length}/5) ▼`}
+                </button>
             </div>
             ${cesDrawerHtml}
         </div>
@@ -1104,18 +1286,13 @@ function evRenderPersonalColumn(now) {
 
     const erDueClass = (totalLitSlots > 0 && nextErDate) ? evGetDueClass(nextErDate, now) : '';
 
-    let erMetaHtml = '';
-    if (totalLitSlots === 0) {
-        erMetaHtml = `<span>展開後為各帳戶選擇時段</span><span class="ev-cd-chip idle">未啟用</span>`;
-    } else if (!nextErDate) {
-        erMetaHtml = `<span>請設定活動日期</span><span class="ev-cd-chip idle">待設定</span>`;
-    } else {
-        const hkt = evFormatPartsInTz(nextErDate, 'HKT');
-        const diff = nextErDate.getTime() - now.getTime();
-        erMetaHtml = `
-            <span>最近 🇭🇰 ${hkt.shortDate} ${hkt.timeStr}</span>
-            <span class="ev-cd-chip ${diff <= 0 ? 'running' : ''}">${diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中'}</span>
-        `;
+    let erMetaText = '展開後為各號選擇時段';
+    if (totalLitSlots > 0) {
+        if (!nextErDate) erMetaText = '請填寫活動日期';
+        else {
+            const hkt = evFormatPartsInTz(nextErDate, 'HKT');
+            erMetaText = `最近 🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr}`;
+        }
     }
 
     const slotsDrawerHtml = er.expanded ? `
@@ -1125,7 +1302,6 @@ function evRenderPersonalColumn(now) {
                 const hasLit = slotLit.length > 0;
                 const slotDate = evParseDateTime(er.date, slot.time, er.tz);
                 const hktSlot = slotDate ? evFormatPartsInTz(slotDate, 'HKT') : null;
-                const diff = slotDate ? (slotDate.getTime() - now.getTime()) : 0;
 
                 return `
                     <div class="ev-er-slot-row ${hasLit ? 'has-lit' : ''}"
@@ -1133,17 +1309,12 @@ function evRenderPersonalColumn(now) {
                         ondragleave="evOnDragLeave(this.querySelector('.ev-avatar-zone'))"
                         ondrop="evOnDrop(event, 'er', '${idx}', this.querySelector('.ev-avatar-zone'))">
                         <div class="ev-er-slot-left">
-                            <div class="ev-er-slot-top">
-                                <input type="text" inputmode="numeric" class="ev-time-input" value="${slot.time || ''}"
-                                    placeholder="HHMM" maxlength="5" title="直打 4 碼時間（例：1900 ➔ 19:00）"
-                                    onfocus="this.select()"
-                                    onkeydown="evHandleManualKeydown(event, this)"
-                                    onblur="evCommitManualTime(this, 'er', 'eternity', ${idx})">
-                                ${hktSlot ? `<span style="font-size:11px; color:#365B96; font-weight:700;">🇭🇰 ${hktSlot.timeStr}</span>` : ''}
-                            </div>
-                            ${(hasLit && slotDate)
-                                ? `<span class="ev-cd-chip ${diff <= 0 ? 'running' : ''}" id="ev_cd_er_slot_${idx}">${diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中'}</span>`
-                                : `<span style="font-size:10.5px; color:#7A92BA;">佔位時段 ${idx + 1}</span>`}
+                            <input type="text" inputmode="numeric" class="ev-time-input compact" value="${slot.time || ''}"
+                                placeholder="HHMM" maxlength="5" title="直打 4 碼時間（例：1900 ➔ 19:00）"
+                                onfocus="this.select()"
+                                onkeydown="evHandleManualKeydown(event, this)"
+                                onblur="evCommitManualTime(this, 'er', 'eternity', ${idx})">
+                            ${hktSlot ? `<span class="ev-hkt-inline">🇭🇰 ${hktSlot.timeStr}</span>` : ''}
                         </div>
                         ${evRenderAvatarButtons('er', idx, slotLit)}
                     </div>
@@ -1159,29 +1330,30 @@ function evRenderPersonalColumn(now) {
                 <span class="ev-col-badge">${totalLitSlots} 個時段啟用</span>
             </div>
             <div class="ev-card ${totalLitSlots > 0 ? 'has-lit' : ''} ${erDueClass}">
-                <div class="ev-card-main-row">
+                <div class="ev-card-top">
                     <button type="button" class="ev-icon-btn" title="Eternity's Reach（點擊展開 / 收起 5 個時段）"
                         onclick="evToggleExpand('er', 'eternity')">
                         <img src="./assets/Eternity's Reach.png" alt="Eternity's Reach">
                         <span class="ev-icon-corner-badge ${totalLitSlots === 0 ? 'muted' : ''}">${totalLitSlots}</span>
                     </button>
-                    <div class="ev-center-inputs">
-                        <div class="ev-datetime-line">
-                            <input type="text" inputmode="numeric" class="ev-date-input" value="${er.date || ''}"
-                                placeholder="MMDD" maxlength="10" title="直打 4 碼月日（例：1215 ➔ 2026-12-15）"
-                                onfocus="this.select()"
-                                onkeydown="evHandleManualKeydown(event, this)"
-                                onblur="evCommitManualDate(this, 'er', 'eternity')">
-                            <button type="button" class="ev-tz-btn ${er.tz === 'HKT' ? 'hkt' : 'utc'}"
-                                onclick="evToggleTz('er', 'eternity')">${er.tz}</button>
-                            <button type="button" class="ev-expand-btn" onclick="evToggleExpand('er', 'eternity')">
-                                ${er.expanded ? '收起 ▲' : '5 個時段 ▼'}
-                            </button>
-                        </div>
-                        <div class="ev-meta-line">
-                            ${erMetaHtml}
-                        </div>
+                    <div class="ev-title-col">
+                        <div class="ev-card-title">Eternity's Reach</div>
+                        <div class="ev-meta-line">${erMetaText}</div>
                     </div>
+                    <button type="button" class="ev-expand-btn" onclick="evToggleExpand('er', 'eternity')">
+                        ${er.expanded ? '收起 ▲' : '5 個時段 ▼'}
+                    </button>
+                </div>
+                <div class="ev-datetime-line">
+                    <input type="text" inputmode="numeric" class="ev-date-input"
+                        value="${evFormatShortDateDisplay(er.date)}"
+                        placeholder="MMDD" maxlength="10"
+                        title="完整日期 ${er.date || ''} · 直打 4 碼月日（例：1215）"
+                        onfocus="this.select()"
+                        onkeydown="evHandleManualKeydown(event, this)"
+                        onblur="evCommitManualDate(this, 'er', 'eternity')">
+                    <button type="button" class="ev-tz-btn ${er.tz === 'HKT' ? 'hkt' : 'utc'}"
+                        onclick="evToggleTz('er', 'eternity')">${er.tz}</button>
                 </div>
                 ${slotsDrawerHtml}
             </div>
@@ -1191,26 +1363,27 @@ function evRenderPersonalColumn(now) {
 
 function evRenderUpcomingBar(now) {
     const entries = evCollectActiveEntries();
+    const displayItems = evBuildUpcomingDisplayItems(entries);
     const nowMs = now.getTime();
-    const visible = entries.slice(0, 6);
+    const visible = displayItems.slice(0, 6);
 
     const pillsHtml = visible.length === 0
         ? `<div style="font-size:12px; color:var(--cocoa-light);">暫未點亮任何活動人頭。點擊各活動右側頭像（或直接拖拉過去對面聯盟）即可啟用倒數同響鬧。</div>`
-        : visible.map(ent => {
-            const diff = ent.startDate.getTime() - nowMs;
+        : visible.map(item => {
+            const diff = item.startDate.getTime() - nowMs;
             const isUrgent = diff > 0 && diff <= 30 * 60 * 1000;
             const isRunning = diff <= 0;
-            const hkt = evFormatPartsInTz(ent.startDate, 'HKT');
-            const avsHtml = ent.lit.map(id => `<img class="ev-upcoming-mini-av" src="${evGetAvatarSrc(id)}" alt="${evGetAccountLabel(id)}">`).join('');
+            const hkt = evFormatPartsInTz(item.startDate, 'HKT');
+            const avsHtml = item.lit.map(id => `<img class="ev-upcoming-mini-av" src="${evGetAvatarSrc(id)}" alt="${evGetAccountLabel(id)}">`).join('');
 
             return `
                 <div class="ev-upcoming-pill ${isRunning ? 'active-now' : (isUrgent ? 'urgent' : '')}">
-                    <img class="ev-upcoming-icon" src="${ent.icon}" alt="">
+                    <img class="ev-upcoming-icon" src="${item.icon}" alt="">
                     <div class="ev-upcoming-text">
-                        <span style="font-weight:800;">[${ent.groupLabel}] ${ent.title}</span>
-                        <span style="font-size:11px; color:var(--cocoa-light);">
+                        <span style="font-weight:800;">[${item.groupLabel}] ${item.title}</span>
+                        <span style="font-size:11px; color:var(--cocoa-light); white-space:nowrap;">
                             🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr} ·
-                            <strong id="ev_top_cd_${ent.id}" style="color:${isRunning ? '#B43C00' : 'var(--cocoa)'};">
+                            <strong id="ev_top_cd_${item.displayId}" style="color:${isRunning ? '#B43C00' : 'var(--cocoa)'}; white-space:nowrap;">
                                 ${isRunning ? '🔥 進行中' : `還有 ${evFormatShortCountdown(diff)}`}
                             </strong>
                         </span>
@@ -1223,7 +1396,7 @@ function evRenderUpcomingBar(now) {
     return `
         <div class="ev-upcoming-bar">
             <div class="ev-upcoming-header">
-                <span>🔔 即將開打日程（已亮燈 ${entries.length} 項）</span>
+                <span>🔔 即將開打日程（已亮燈 ${displayItems.length} 項）</span>
                 <span class="ev-upcoming-hint">開打前 5 分鐘 & 準時 0 分鐘響鬧 · 完場自動跳下輪</span>
             </div>
             <div class="ev-upcoming-list">
