@@ -21,6 +21,12 @@ function resolveNotifIconUrl(iconPath) {
     }
 }
 
+function getQuickAccAvatarHtml(accId) {
+    const fallback = typeof getBearFaceFile === 'function' ? getBearFaceFile(accId) : './assets/chara_face_1-1.png';
+    const avSrc = (typeof profiles !== 'undefined' && profiles[accId]?.avatar) ? profiles[accId].avatar : fallback;
+    return `<img class="quick-notif-acc-icon" src="${escapeAttr(avSrc)}" alt="" onerror="this.src='${escapeAttr(fallback)}'">`;
+}
+
 async function ensureAudioContextUnlocked() {
     try {
         if (!audioCtx) {
@@ -531,9 +537,12 @@ function onTodoReverseJobChange(idx, accId, timeStr) {
     }
 
     hintEl.innerHTML = `
-        <div class="reverse-hint-bar">
-            <span>🎯 趕 ${revPlan.jobTimeHM}：建議練 <strong>${revPlan.rangeText}</strong></span>
-            <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+        <div class="reverse-hint-bar stacked">
+            <div class="reverse-hint-top">🎯 趕 ${revPlan.jobTimeHM} 職位：</div>
+            <div class="reverse-hint-bottom">
+                <span>建議練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
+                <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+            </div>
         </div>
     `;
 }
@@ -660,9 +669,12 @@ function onQuickReverseJobChange(accId) {
     }
 
     hintWrap.innerHTML = `
-        <div class="reverse-hint-bar">
-            <span>🎯 趕 ${revPlan.jobTimeHM}：建議練 <strong>${revPlan.rangeText}</strong></span>
-            <button type="button" class="btn-fill-reverse" onclick="applyQuickReverseFill(${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+        <div class="reverse-hint-bar stacked">
+            <div class="reverse-hint-top">🎯 趕 ${revPlan.jobTimeHM} 職位：</div>
+            <div class="reverse-hint-bottom">
+                <span>建議練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
+                <button type="button" class="btn-fill-reverse" onclick="applyQuickReverseFill(${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+            </div>
         </div>
     `;
 }
@@ -700,11 +712,13 @@ function toggleQuickEventTz() {
                 if (timeInput.tagName === 'SELECT' && activeQuickNotifPayload?.eventMeta) {
                     const key = activeQuickNotifPayload.eventMeta.key;
                     const baseList = (typeof EV_PLACEHOLDER_SLOTS !== 'undefined' && EV_PLACEHOLDER_SLOTS[key]) || [];
+                    const isConfirmed = (key === 'swordland');
                     const idx = baseList.findIndex(t => typeof evConvertSlotTimeFromUtc === 'function' && evConvertSlotTimeFromUtc(t, oldTz) === curTime);
                     timeInput.innerHTML = baseList.map((utcT, i) => {
                         const dispT = evConvertSlotTimeFromUtc(utcT, newTz);
                         const sel = (i === idx || dispT === conv.timeStr) ? 'selected' : '';
-                        return `<option value="${dispT}" ${sel}>${dispT} (佔位${i + 1})</option>`;
+                        const label = isConfirmed ? dispT : `${dispT} (佔位${i + 1})`;
+                        return `<option value="${dispT}" ${sel}>${label}</option>`;
                     }).join('');
                 } else {
                     timeInput.value = conv.timeStr;
@@ -769,12 +783,14 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         let timeHtml = '';
         if (isDropdown) {
             const baseSlots = EV_PLACEHOLDER_SLOTS[key] || [];
+            const isConfirmed = (key === 'swordland');
             timeHtml = `
                 <select class="quick-event-select" id="quick_ev_time"
                     onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
                     ${baseSlots.map((utcT, i) => {
                         const dispT = typeof evConvertSlotTimeFromUtc === 'function' ? evConvertSlotTimeFromUtc(utcT, curTz) : utcT;
-                        return `<option value="${dispT}" ${curTime === dispT ? 'selected' : ''}>${dispT} (佔位${i + 1})</option>`;
+                        const label = isConfirmed ? dispT : `${dispT} (佔位${i + 1})`;
+                        return `<option value="${dispT}" ${curTime === dispT ? 'selected' : ''}>${label}</option>`;
                     }).join('')}
                 </select>
             `;
@@ -831,7 +847,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
             ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
             : `<option value="">選擇時段</option>`;
 
-        titleEl.innerHTML = `<span>🏛️ 預約 ${jobLabel}｜${escapeAttr(accName)}</span>`;
+        titleEl.innerHTML = `<span>🏛️ 預約 ${jobLabel}</span>${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span>`;
         subEl.innerText = customSubTitle || eventObj.message || '選擇下一輪職位時段後按確認，會自動將待辦標記完成';
         bodyEl.innerHTML = `
             <div class="quick-event-row">
@@ -875,9 +891,12 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
             `;
         } else if (revPlan) {
             soldierReverseHtml = `
-                <div class="reverse-hint-bar">
-                    <span>🎯 趕 ${revPlan.jobTimeHM} 職位（${revPlan.confirmed ? '已確認' : '待確認'}）：建議練 <strong>${revPlan.rangeText}</strong></span>
-                    <button type="button" class="btn-fill-reverse" onclick="applyQuickReverseFill(${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+                <div class="reverse-hint-bar stacked">
+                    <div class="reverse-hint-top">🎯 趕 ${revPlan.jobTimeHM} 職位（${revPlan.confirmed ? '已確認' : '待確認'}）：</div>
+                    <div class="reverse-hint-bottom">
+                        <span>建議練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
+                        <button type="button" class="btn-fill-reverse" onclick="applyQuickReverseFill(${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+                    </div>
                 </div>
             `;
         } else if (typeof generateFutureJobOptions === 'function') {
@@ -920,10 +939,10 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     }
 
     if (isJobStart) {
-        titleEl.innerHTML = `<span>🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}｜${escapeAttr(accName)}</span>`;
+        titleEl.innerHTML = `<span>🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}</span>${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span>`;
         subEl.innerText = customSubTitle || '職位 Buff 生效中！直接輸入新一輪倒數時間，打完按 Enter 即開練';
     } else {
-        titleEl.innerHTML = `<span>${catLabels[timerCat] || '⏱️ 計時器'}｜${escapeAttr(accName)}</span>`;
+        titleEl.innerHTML = `<span>${catLabels[timerCat] || '⏱️ 計時器'}</span>${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span>`;
         subEl.innerText = customSubTitle || '輸入新一輪倒數時間（打完按 Enter 即開始並完成待辦）';
     }
 
@@ -1124,9 +1143,12 @@ function renderBellUI(forceRebuild = false) {
                     soldierHintHtml = `<div class="reverse-hint-bar wait">⏳ 等緊 ${waitJob.timeStr} 職位開練</div>`;
                 } else if (revPlan) {
                     soldierHintHtml = `
-                        <div class="reverse-hint-bar">
-                            <span>🎯 趕 ${revPlan.jobTimeHM}：建議練 <strong>${revPlan.rangeText}</strong></span>
-                            <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入</button>
+                        <div class="reverse-hint-bar stacked">
+                            <div class="reverse-hint-top">🎯 趕 ${revPlan.jobTimeHM} 職位（${revPlan.confirmed ? '已確認' : '待確認'}）：</div>
+                            <div class="reverse-hint-bottom">
+                                <span>建議練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
+                                <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+                            </div>
                         </div>
                     `;
                 } else if (typeof generateFutureJobOptions === 'function') {
