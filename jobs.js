@@ -826,3 +826,104 @@ function buildFrontQueueFlowerHtml(accId, type, jTime) {
     const hints = getActiveJobQueueHints(accId, type);
     if (hints.length === 0) {
         return `<span class="job-q-empty">${jTime ? '手動預約時段' : '尚未有進行中佇列'}</span>`;
+    }
+    return `<span class="job-q-list">${hints.map(h =>
+        `<span class="job-q-item"><span class="flower-seq-badge mini">${h.queueNum}</span><span class="job-q-time">${h.endHM}</span></span>`
+    ).join('')}</span>`;
+}
+
+function formatMonthDayOnly(dateObj) {
+    if (!dateObj || isNaN(dateObj.getTime())) return '';
+    return `${formatPad(dateObj.getMonth() + 1)}/${formatPad(dateObj.getDate())}`;
+}
+
+function renderJobSummaryBox(accId) {
+    const s = store[accId];
+    const now = getAccurateNow();
+
+    const buildCard = (label, type) => {
+        const jTime = (type === 'soldier' ? s.soldierJobTime : s.techJobTime) || '';
+        const jDate = type === 'soldier' ? s.soldierJobDate : s.techJobDate;
+        const jConf = type === 'soldier' ? s.soldierJobConfirmed : s.techJobConfirmed;
+        const inCooldown = isJobInCooldown(accId, type, now);
+        const isLocked = !!jConf && !inCooldown;
+        const conflicts = jDate ? findSameJobCrossAccountConflicts(accId, type, jDate) : [];
+        const hasConflict = conflicts.length > 0;
+
+        let dueBorderClass = '';
+        let pillHtml = `<span class="status-pill none">未預約</span>`;
+        let dateBadgeText = '尚未設定';
+        const queueHtml = buildFrontQueueFlowerHtml(accId, type, jTime);
+        let bottomLeftHtml = queueHtml;
+        let hintConflictClass = '';
+
+        if (jDate && !isNaN(jDate.getTime())) {
+            dueBorderClass = getDueBorderClass(jDate);
+            dateBadgeText = `${getDayTagHtml(jDate)}${formatMonthDayOnly(jDate)}`;
+            const diffMs = jDate.getTime() - now.getTime();
+            const hasQueueHints = getActiveJobQueueHints(accId, type).length > 0;
+
+            if (inCooldown) {
+                const cdRemainMin = Math.max(1, Math.ceil((10 * 60 * 1000 - (now.getTime() - jDate.getTime())) / 60000));
+                pillHtml = `<span class="status-pill cooldown">⏳ 冷卻剩 ${cdRemainMin} 分</span>`;
+                bottomLeftHtml = hasQueueHints
+                    ? `<span class="job-hl-countdown cooldown">冷卻中</span><span class="job-pipe">｜</span>${queueHtml}`
+                    : `同職位冷卻中（不可重申）`;
+            } else if (diffMs > 0) {
+                if (jConf) {
+                    const cdSpan = `<span class="job-hl-countdown" id="front_job_cd_${accId}_${type}">${formatJobCountdownShort(diffMs)}</span>`;
+                    pillHtml = `<button type="button" class="status-pill confirmed clickable" title="點擊解除鎖定後才能修改時間" onclick="toggleJobConfirm('${accId}','${type}')">✔ 已確認</button>`;
+                    bottomLeftHtml = `${cdSpan}<span class="job-pipe">｜</span>${queueHtml}`;
+                } else if (hasConflict) {
+                    const whoText = formatConflictNamesChinese(conflicts);
+                    pillHtml = `<button type="button" class="status-pill conflict clickable" title="點擊處理相撞時段" onclick="handleConflictPillClick('${accId}','${type}')">⚠️ 相撞了</button>`;
+                    bottomLeftHtml = `<span class="job-conflict-inline">⚠️ 與 ${whoText} 相撞</span>`;
+                    hintConflictClass = 'conflict-warn';
+                } else {
+                    pillHtml = `<button type="button" class="status-pill pending clickable" title="點擊直接確認並鎖定預約" onclick="toggleJobConfirm('${accId}','${type}')">⏳ 待確認</button>`;
+                    bottomLeftHtml = queueHtml;
+                }
+            } else {
+                pillHtml = `<span class="status-pill none">已解鎖</span>`;
+                bottomLeftHtml = queueHtml;
+            }
+        }
+
+        const rightSlotHtml = inCooldown
+            ? `<span class="job-front-slot-placeholder">🔒 ${jTime || '--:--'}</span>`
+            : `<select class="job-front-select"
+                    ${isLocked ? 'disabled title="已確認鎖定中，請先點擊下方「✔ 已確認」解除鎖定後再修改"' : ''}
+                    onfocus="isJobSelectActive=true"
+                    onmousedown="isJobSelectActive=true"
+                    onblur="isJobSelectActive=false"
+                    onchange="setJobTime('${accId}','${type}',this.value,false)">
+                    ${generateJobOptions(jTime, '無預約', accId, type)}
+               </select>`;
+
+        return `
+            <div class="job-status-card ${dueBorderClass} ${hasConflict ? 'job-conflict-border' : ''}">
+                <div class="job-status-top-row">
+                    <div class="job-status-title-line">${label}：${dateBadgeText}</div>
+                    ${rightSlotHtml}
+                </div>
+                <div class="job-status-bottom-row">
+                    <span class="job-front-hint ${hintConflictClass}">${bottomLeftHtml}</span>
+                    <div class="job-status-right">
+                        ${pillHtml}
+                    </div>
+                </div>
+            </div>
+        `;
+    };
+
+    return `
+        <div class="job-section">
+            <div class="job-section-header">
+                <span class="job-section-title">🏛️ 職位預約狀態</span>
+                <button class="btn-goto-timeline" onclick="openTimelineView()">管理預約 →</button>
+            </div>
+            ${buildCard('⚔️ 士兵職位', 'soldier')}
+            ${buildCard('🔬 科技職位', 'tech')}
+        </div>
+    `;
+}
