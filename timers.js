@@ -578,7 +578,7 @@ function updateTimeline(force = false) {
     techJobsEl.innerHTML = renderJobColumn('tech');
 }
 
-// 每秒倒數、到期通知（含 30 分內等職位免入待辦）、T+0 職位響鬧與 T+10 冷卻智能暫緩
+// 每秒倒數、到期通知（含 30 分內等職位免入待辦）、T+0 職位空閒先響鬧、T+10 冷卻智能暫緩
 function tickTimers() {
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
         return;
@@ -671,20 +671,26 @@ function tickTimers() {
                 frontCdEl.innerText = formatJobCountdownShort(diff);
             }
 
-            // T+0 職位時間已到：唔入待辦，只響鈴＋彈桌面通知，點擊直接開新一輪訓練/研究
+            // T+0 職位時間已到：只有當該類別至少有一條列隊空閒（未開始或已完結）先響鬧，
+            // 若全部列隊仲倒數緊未完（例如士兵未練完），唔會提早彈「直接開新一輪」通知
             if (job.conf && diff <= 0 && diff > -10 * 60 * 1000) {
                 const jKey = `job_${acc.id}_${job.type}_${jobMs}`;
                 if (!triggeredEventKeys.has(jKey)) {
                     triggeredEventKeys.add(jKey);
-                    pushNotificationEvent({
-                        id: jKey,
-                        accId: acc.id,
-                        category: `job_${job.type}`,
-                        title: `🏛️ ${job.label}已到｜${accName}`,
-                        message: `[${accName}] ${job.label} (${formatTimeHM(job.date)}) 已到！點擊直接開新一輪`,
-                        timestamp: nowMs,
-                        unread: false
-                    }, true);
+                    const rawCat = s[job.cat];
+                    const catList = Array.isArray(rawCat) ? rawCat : (rawCat ? Object.values(rawCat).filter(Boolean) : []);
+                    const hasIdleSlot = catList.length === 0 || catList.some(it => !it.endTime || it.endTime.getTime() <= nowMs);
+                    if (hasIdleSlot) {
+                        pushNotificationEvent({
+                            id: jKey,
+                            accId: acc.id,
+                            category: `job_${job.type}`,
+                            title: `🏛️ ${job.label}已到｜${accName}`,
+                            message: `[${accName}] ${job.label} (${formatTimeHM(job.date)}) 已到！點擊直接開新一輪`,
+                            timestamp: nowMs,
+                            unread: false
+                        }, true);
+                    }
                 }
             }
 
