@@ -1,9 +1,16 @@
 // ==========================================
-// NOTIFICATIONS.JS：鈴聲提示、靜音桌面通知（支援活動圖示＋點擊彈手打視窗）、鈴鐺待辦瘦身與自動銷案
+// NOTIFICATIONS.JS：鈴聲提示、輕提示與靜音桌面通知（T+0 職位唔入待辦、士兵反推輸入框、自動銷案）
 // ==========================================
 let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
 let quickEventModalTz = 'UTC';
+
+function isNonTodoCategory(category) {
+    return category === 'event_alarm' ||
+        category === 'job_soldier' ||
+        category === 'job_tech' ||
+        category === 'wait_job';
+}
 
 function resolveNotifIconUrl(iconPath) {
     if (!iconPath) return new URL('./assets/chara_face_1-1.png', window.location.href).href;
@@ -99,7 +106,7 @@ function requestDesktopNotificationPermission() {
     }
 }
 
-function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPayload = null) {
+function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPayload = null, isGentle = false) {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'granted') {
         try {
@@ -109,9 +116,24 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 icon: resolvedIcon,
                 tag: tagId || `alarm_${Date.now()}`,
                 renotify: true,
-                requireInteraction: true,
+                requireInteraction: !isGentle,
                 silent: true
             });
+
+            if (isGentle) {
+                setTimeout(() => {
+                    try { n.close(); } catch (e) {}
+                }, 8000);
+                n.onclick = () => {
+                    try { window.focus(); } catch (e) {}
+                    n.close();
+                    if (notifPayload) {
+                        setTimeout(() => openQuickNotifModal(notifPayload), 60);
+                    }
+                };
+                return;
+            }
+
             activeSystemNotifications.push(n);
 
             n.onclose = () => {
@@ -122,7 +144,6 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 }
             };
 
-            // 點擊 Windows 通知：切返網頁最前、停響並打開快速手打彈窗
             n.onclick = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
@@ -134,11 +155,11 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 }
             };
         } catch (e) {}
-    } else if (Notification.permission === 'default') {
+    } else if (!isGentle && Notification.permission === 'default') {
         Notification.requestPermission().then((perm) => {
             updateNotifBadgeUI();
             if (perm === 'granted') {
-                sendDesktopNotification(title, body, tagId, iconUrl, notifPayload);
+                sendDesktopNotification(title, body, tagId, iconUrl, notifPayload, false);
             }
         });
     }
@@ -159,14 +180,14 @@ function testAlarm() {
     };
     pushNotificationEvent(evObj, false);
     startRinging();
-    sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒（點擊通知即彈手打視窗）', msg, evObj.id, '', evObj);
+    sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒（點擊通知即彈手打視窗）', msg, evObj.id, '', evObj, false);
 }
 
-// 待辦清單 & 提醒紀錄系統（活動通知唔入待辦；只留士兵／科技／大師／沐光／職位接力）
+// 待辦清單（活動 / T+0 職位 / 等職位輕提示 唔入待辦；只留計時器與 T+10 冷卻接力）
 function loadNotifHistory() {
     try {
         const raw = localStorage.getItem(NOTIF_HISTORY_KEY);
-        if (raw) notifHistory = (JSON.parse(raw) || []).filter(n => n && n.category !== 'event_alarm');
+        if (raw) notifHistory = (JSON.parse(raw) || []).filter(n => n && !isNonTodoCategory(n.category));
     } catch (e) {
         notifHistory = [];
     }
@@ -177,7 +198,7 @@ function loadNotifHistory() {
 }
 
 function saveNotifHistory(skipCloudSync = false) {
-    notifHistory = notifHistory.filter(n => n && n.category !== 'event_alarm').slice(0, 40);
+    notifHistory = notifHistory.filter(n => n && !isNonTodoCategory(n.category)).slice(0, 40);
     try {
         localStorage.setItem(NOTIF_HISTORY_KEY, JSON.stringify(notifHistory));
     } catch (e) {}
@@ -203,7 +224,7 @@ function initNotifCloudSync() {
             }
             return;
         }
-        const arr = (Array.isArray(val) ? val : Object.values(val)).filter(n => n && n.category !== 'event_alarm');
+        const arr = (Array.isArray(val) ? val : Object.values(val)).filter(n => n && !isNonTodoCategory(n.category));
         const json = JSON.stringify(arr);
         if (json === lastNotifCloudJson) return;
         lastNotifCloudJson = json;
@@ -224,12 +245,17 @@ function initNotifCloudSync() {
 function pushNotificationEvent(eventObj, shouldAlert = true) {
     if (!eventObj || !eventObj.id) return;
 
-    // 活動開打提醒：唔入待辦清單，淨係負責響鈴同彈出帶活動圖示嘅桌面通知
-    if (eventObj.category === 'event_alarm') {
+    // 活動開打 / T+0 職位已到 / 等職位輕提示：全部唔入待辦清單
+    if (isNonTodoCategory(eventObj.category)) {
         if (shouldAlert) {
-            startRinging();
-            const titleText = eventObj.title || '⚔️ 活動鬧鐘提醒';
-            sendDesktopNotification(titleText, eventObj.message, eventObj.id, eventObj.icon || '', eventObj);
+            const isGentle = !!eventObj.gentle || eventObj.category === 'wait_job';
+            if (isGentle) {
+                playSingleChime();
+            } else {
+                startRinging();
+            }
+            const titleText = eventObj.title || (eventObj.category === 'event_alarm' ? '⚔️ 活動鬧鐘提醒' : '🏛️ 職位時間已到');
+            sendDesktopNotification(titleText, eventObj.message, eventObj.id, eventObj.icon || '', eventObj, isGentle);
         }
         return;
     }
@@ -255,7 +281,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
     if (shouldAlert) {
         startRinging();
         const titleText = eventObj.title || '⏰ 遊戲鬧鐘提醒';
-        sendDesktopNotification(titleText, record.message, record.id, record.icon || '', record);
+        sendDesktopNotification(titleText, record.message, record.id, record.icon || '', record, false);
     }
 }
 
@@ -401,7 +427,7 @@ function handleTodoArrowNav(event, prevIdStr, nextIdStr, idx, notifId, accId, ca
     }
 }
 
-function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m) {
+function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, options = {}) {
     ensureAudioContextUnlocked();
     const safeD = Math.max(0, parseInt(d, 10) || 0);
     const safeH = Math.min(23, Math.max(0, parseInt(h, 10) || 0));
@@ -410,8 +436,10 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m) {
     const totalMs = ((safeD * 24 + safeH) * 60 + safeM) * 60 * 1000;
     if (totalMs <= 0) {
         alert('請先輸入新一輪的倒數時間！');
-        return;
+        return { started: false, resolvedCooldownEvent: null };
     }
+
+    let resolvedCooldownEvent = null;
 
     if (store[accId] && store[accId][category]) {
         if (!Array.isArray(store[accId][category])) {
@@ -433,7 +461,12 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m) {
             target.m = safeM;
 
             if (typeof startTimer === 'function') {
-                startTimer(accId, category, target.id);
+                const startRes = startTimer(accId, category, target.id, {
+                    skipCooldownResolve: !!options.skipCooldownResolve
+                });
+                if (startRes && startRes.resolvedCooldownEvent) {
+                    resolvedCooldownEvent = startRes.resolvedCooldownEvent;
+                }
             } else {
                 const endDate = new Date(nowMs + totalMs);
                 target.endTime = endDate;
@@ -457,6 +490,8 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m) {
     saveNotifHistory(false);
     renderBellUI(true);
     if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) stopRinging();
+
+    return { started: true, resolvedCooldownEvent };
 }
 
 function submitTodoCustomRound(idx, notifId, accId, category, itemId) {
@@ -464,6 +499,43 @@ function submitTodoCustomRound(idx, notifId, accId, category, itemId) {
     const h = parseTodoNumber(document.getElementById(`todo_h_${idx}`)?.value);
     const m = parseTodoNumber(document.getElementById(`todo_m_${idx}`)?.value);
     startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m);
+}
+
+// 待辦區：士兵未約職位時即時試揀時段反推
+function fillTodoReverseInputs(idx, d, h, m) {
+    const dEl = document.getElementById(`todo_d_${idx}`);
+    const hEl = document.getElementById(`todo_h_${idx}`);
+    const mEl = document.getElementById(`todo_m_${idx}`);
+    if (dEl) dEl.value = String(d);
+    if (hEl) hEl.value = formatPad(h);
+    if (mEl) {
+        mEl.value = formatPad(m);
+        mEl.focus();
+        mEl.select();
+    }
+}
+
+function onTodoReverseJobChange(idx, accId, timeStr) {
+    const hintEl = document.getElementById(`todo_rev_hint_${idx}`);
+    if (!hintEl) return;
+    if (!timeStr || typeof parseJobSlotTimeToDate !== 'function' || typeof getSoldierReversePlan !== 'function') {
+        hintEl.innerHTML = '';
+        return;
+    }
+
+    const slotDate = parseJobSlotTimeToDate(timeStr);
+    const revPlan = slotDate ? getSoldierReversePlan(accId, slotDate) : null;
+    if (!revPlan) {
+        hintEl.innerHTML = `<div class="reverse-hint-bar wait">⏳ 距離 ${escapeAttr(timeStr)} 不足 30 分鐘，等上 Buff 先開練即可</div>`;
+        return;
+    }
+
+    hintEl.innerHTML = `
+        <div class="reverse-hint-bar">
+            <span>🎯 趕 ${revPlan.jobTimeHM}：建議練 <strong>${revPlan.rangeText}</strong></span>
+            <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+        </div>
+    `;
 }
 
 // 在待辦區切換下拉時段時，即時同步預覽到職位區（未鎖定狀態下）
@@ -552,11 +624,55 @@ function handleQuickTimerArrowNav(event, prevIdStr, nextIdStr) {
     }
 }
 
+function applyQuickReverseFill(d, h, m) {
+    const dEl = document.getElementById('quick_d');
+    const hEl = document.getElementById('quick_h');
+    const mEl = document.getElementById('quick_m');
+    if (dEl) dEl.value = String(d);
+    if (hEl) hEl.value = formatPad(h);
+    if (mEl) {
+        mEl.value = formatPad(m);
+        mEl.focus();
+        mEl.select();
+    }
+}
+
+function onQuickReverseJobChange(accId) {
+    const sel = document.getElementById('quick_reverse_job_sel');
+    const hintWrap = document.getElementById('quick_reverse_hint_wrap');
+    const confirmWrap = document.getElementById('quick_reverse_confirm_wrap');
+    if (!sel || !hintWrap) return;
+
+    const val = sel.value;
+    if (!val) {
+        hintWrap.innerHTML = '';
+        if (confirmWrap) confirmWrap.style.display = 'none';
+        return;
+    }
+
+    if (confirmWrap) confirmWrap.style.display = 'flex';
+    const slotDate = typeof parseJobSlotTimeToDate === 'function' ? parseJobSlotTimeToDate(val) : null;
+    const revPlan = slotDate && typeof getSoldierReversePlan === 'function' ? getSoldierReversePlan(accId, slotDate) : null;
+
+    if (!revPlan) {
+        hintWrap.innerHTML = `<div class="reverse-hint-bar wait">⏳ 距離 ${escapeAttr(val)} 職位不足 30 分鐘，等上 Buff 先開練即可</div>`;
+        return;
+    }
+
+    hintWrap.innerHTML = `
+        <div class="reverse-hint-bar">
+            <span>🎯 趕 ${revPlan.jobTimeHM}：建議練 <strong>${revPlan.rangeText}</strong></span>
+            <button type="button" class="btn-fill-reverse" onclick="applyQuickReverseFill(${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+        </div>
+    `;
+}
+
 function startQuickPreset(d, h, m) {
     if (!activeQuickNotifPayload) return;
     const { id, accId, category, itemId } = activeQuickNotifPayload;
+    const timerCat = category === 'job_soldier' ? 'soldiers' : (category === 'job_tech' ? 'tech' : category);
     closeQuickNotifModal();
-    startNewRoundFromTodo(id, accId, category, itemId, d, h, m);
+    startNewRoundFromTodo(id, accId, timerCat, itemId, d, h, m);
 }
 
 function toggleQuickEventTz() {
@@ -602,7 +718,7 @@ function toggleQuickEventTz() {
     tzBtn.innerText = newTz;
 }
 
-function openQuickNotifModal(eventObj) {
+function openQuickNotifModal(eventObj, customSubTitle = '') {
     if (!eventObj) return;
     const modal = document.getElementById('quickNotifModal');
     const titleEl = document.getElementById('quickNotifTitle');
@@ -647,7 +763,7 @@ function openQuickNotifModal(eventObj) {
 
         quickEventModalTz = curTz;
         titleEl.innerHTML = `${icon ? `<img class="quick-notif-title-icon" src="${escapeAttr(icon)}" alt="">` : ''}<span>[${escapeAttr(groupLabel)}] ${escapeAttr(title)}</span>`;
-        subEl.innerText = eventObj.message || '直接手打日期（MMDD）或時間（HHMM），按 Enter 即儲存更新';
+        subEl.innerText = customSubTitle || eventObj.message || '直接手打日期（MMDD）或時間（HHMM），按 Enter 即儲存更新';
 
         const isDropdown = (key === 'swordland' || key === 'tac') && typeof EV_PLACEHOLDER_SLOTS !== 'undefined';
         let timeHtml = '';
@@ -696,8 +812,8 @@ function openQuickNotifModal(eventObj) {
         return;
     }
 
-    // 類型 2：職位通知（快速選時段確認預約）
-    if (cat === 'cooldown_soldier' || cat === 'cooldown_tech' || cat === 'job_soldier' || cat === 'job_tech') {
+    // 類型 2：T+10 冷卻結束通知（快速選時段確認預約）
+    if (cat === 'cooldown_soldier' || cat === 'cooldown_tech') {
         const jType = cat.includes('soldier') ? 'soldier' : 'tech';
         const jCat = jType === 'soldier' ? 'soldiers' : 'tech';
         const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
@@ -716,7 +832,7 @@ function openQuickNotifModal(eventObj) {
             : `<option value="">選擇時段</option>`;
 
         titleEl.innerHTML = `<span>🏛️ 預約 ${jobLabel}｜${escapeAttr(accName)}</span>`;
-        subEl.innerText = eventObj.message || '選擇下一輪職位時段後按確認，會自動將待辦標記完成';
+        subEl.innerText = customSubTitle || eventObj.message || '選擇下一輪職位時段後按確認，會自動將待辦標記完成';
         bodyEl.innerHTML = `
             <div class="quick-event-row">
                 <select class="quick-event-select" id="quick_job_sel"
@@ -734,16 +850,57 @@ function openQuickNotifModal(eventObj) {
         return;
     }
 
-    // 類型 3：士兵／科技／大師／沐光計時器（快速手打下一輪時間）
+    // 類型 3：士兵／科技／大師／沐光計時器（含 T+0 職位已到直接開新一輪、及士兵反推）
+    const isJobStart = (cat === 'job_soldier' || cat === 'job_tech');
+    const timerCat = cat === 'job_soldier' ? 'soldiers' : (cat === 'job_tech' ? 'tech' : cat);
+
     const catLabels = {
         soldiers: '⚔️ 士兵訓練',
         tech: '🔬 科技研究',
         master: '📖 大師技能',
         sunlight: '☀️ 沐光之旅'
     };
-    const defDur = getDefaultDurationForCategory(accId, cat, eventObj.itemId);
+    const defDur = getDefaultDurationForCategory(accId, timerCat, eventObj.itemId);
+
+    // 士兵反推提示（只限 soldiers 完結；T+0 剛上 Buff 或 科技 均不做反推）
+    let soldierReverseHtml = '';
+    if (timerCat === 'soldiers' && !isJobStart) {
+        const now = getAccurateNow();
+        const waitJob = typeof getWaitJobForTimerEnd === 'function' ? getWaitJobForTimerEnd(accId, 'soldiers', now) : null;
+        const revPlan = typeof getSoldierReversePlan === 'function' ? getSoldierReversePlan(accId, null, now) : null;
+
+        if (waitJob) {
+            soldierReverseHtml = `
+                <div class="reverse-hint-bar wait">⏳ 已確認 ${waitJob.timeStr} 職位（${Math.ceil(waitJob.diffMs / 60000)} 分後），建議等上 Buff 先開練</div>
+            `;
+        } else if (revPlan) {
+            soldierReverseHtml = `
+                <div class="reverse-hint-bar">
+                    <span>🎯 趕 ${revPlan.jobTimeHM} 職位（${revPlan.confirmed ? '已確認' : '待確認'}）：建議練 <strong>${revPlan.rangeText}</strong></span>
+                    <button type="button" class="btn-fill-reverse" onclick="applyQuickReverseFill(${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
+                </div>
+            `;
+        } else if (typeof generateFutureJobOptions === 'function') {
+            soldierReverseHtml = `
+                <div class="quick-reverse-box">
+                    <div class="quick-reverse-row">
+                        <span class="quick-reverse-label">⚠️ 尚未約未來職位 · 試揀搶到邊個時段：</span>
+                        <select class="quick-reverse-select" id="quick_reverse_job_sel" onchange="onQuickReverseJobChange('${accId}')">
+                            ${generateFutureJobOptions('', '選擇時段反推')}
+                        </select>
+                    </div>
+                    <div id="quick_reverse_hint_wrap"></div>
+                    <label class="quick-reverse-confirm-chk" id="quick_reverse_confirm_wrap" style="display:none;">
+                        <input type="checkbox" id="quick_reverse_confirm_chk" checked>
+                        <span>開練時同時確認預約此職位</span>
+                    </label>
+                </div>
+            `;
+        }
+    }
+
     let presetHtml = '';
-    if (cat === 'master') {
+    if (timerCat === 'master') {
         presetHtml = `
             <div class="quick-presets-row">
                 <button type="button" class="quick-preset-btn" onclick="startQuickPreset(0,0,10)">10分</button>
@@ -754,7 +911,7 @@ function openQuickNotifModal(eventObj) {
                 <button type="button" class="quick-preset-btn" onclick="startQuickPreset(5,0,0)">5天</button>
             </div>
         `;
-    } else if (cat === 'sunlight') {
+    } else if (timerCat === 'sunlight') {
         presetHtml = `
             <div class="quick-presets-row">
                 <button type="button" class="quick-preset-btn" onclick="startQuickPreset(0,8,0)">▶ 8小時整</button>
@@ -762,9 +919,16 @@ function openQuickNotifModal(eventObj) {
         `;
     }
 
-    titleEl.innerHTML = `<span>${catLabels[cat] || '⏱️ 計時器'}｜${escapeAttr(accName)}</span>`;
-    subEl.innerText = '輸入新一輪倒數時間（打完按 Enter 即開始並完成待辦）';
+    if (isJobStart) {
+        titleEl.innerHTML = `<span>🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}｜${escapeAttr(accName)}</span>`;
+        subEl.innerText = customSubTitle || '職位 Buff 生效中！直接輸入新一輪倒數時間，打完按 Enter 即開練';
+    } else {
+        titleEl.innerHTML = `<span>${catLabels[timerCat] || '⏱️ 計時器'}｜${escapeAttr(accName)}</span>`;
+        subEl.innerText = customSubTitle || '輸入新一輪倒數時間（打完按 Enter 即開始並完成待辦）';
+    }
+
     bodyEl.innerHTML = `
+        ${soldierReverseHtml}
         <div class="quick-timer-inputs">
             <input type="text" inputmode="numeric" class="quick-num-input" id="quick_d" value="${defDur.d}" maxlength="2"
                 onfocus="this.select()"
@@ -855,7 +1019,7 @@ function saveQuickNotifModal() {
         return;
     }
 
-    if (cat === 'cooldown_soldier' || cat === 'cooldown_tech' || cat === 'job_soldier' || cat === 'job_tech') {
+    if (cat === 'cooldown_soldier' || cat === 'cooldown_tech') {
         const jType = cat.includes('soldier') ? 'soldier' : 'tech';
         const accId = payload.accId || inferAccIdFromMessage(payload.message);
         const sel = document.getElementById('quick_job_sel');
@@ -865,12 +1029,36 @@ function saveQuickNotifModal() {
         return;
     }
 
+    const timerCat = cat === 'job_soldier' ? 'soldiers' : (cat === 'job_tech' ? 'tech' : cat);
     const d = parseTodoNumber(document.getElementById('quick_d')?.value);
     const h = parseTodoNumber(document.getElementById('quick_h')?.value);
     const m = parseTodoNumber(document.getElementById('quick_m')?.value);
     const accId = payload.accId || inferAccIdFromMessage(payload.message);
+
+    const revSel = document.getElementById('quick_reverse_job_sel');
+    const revChk = document.getElementById('quick_reverse_confirm_chk');
+    const chosenRevSlot = (timerCat === 'soldiers' && revSel) ? revSel.value : '';
+    const alsoConfirmRev = !!(chosenRevSlot && revChk && revChk.checked);
+
     closeQuickNotifModal();
-    startNewRoundFromTodo(payload.id, accId, cat, payload.itemId, d, h, m);
+    const res = startNewRoundFromTodo(payload.id, accId, timerCat, payload.itemId, d, h, m, {
+        skipCooldownResolve: alsoConfirmRev
+    });
+
+    if (res && res.started && alsoConfirmRev && typeof setJobTime === 'function') {
+        setJobTime(accId, 'soldier', chosenRevSlot, true);
+        return;
+    }
+
+    // 若呢輪正正補觸發咗早前暫緩嘅 T+10 冷卻推薦，順手切去職位確認步（可按取消留喺待辦）
+    if (res && res.started && res.resolvedCooldownEvent) {
+        setTimeout(() => {
+            openQuickNotifModal(
+                res.resolvedCooldownEvent,
+                `✅ 已開新一輪！推薦預約 ${res.resolvedCooldownEvent.recommendedTime || '以下時段'}（按關閉可留喺待辦稍後確認）`
+            );
+        }, 80);
+    }
 }
 
 function renderBellUI(forceRebuild = false) {
@@ -907,6 +1095,8 @@ function renderBellUI(forceRebuild = false) {
         return;
     }
 
+    const now = getAccurateNow();
+
     listEl.innerHTML = notifHistory.map((item, idx) => {
         const safeId = escapeAttr(item.id);
         const accId = item.accId || inferAccIdFromMessage(item.message);
@@ -925,6 +1115,32 @@ function renderBellUI(forceRebuild = false) {
             const defD = defDur.d;
             const defH = defDur.h;
             const defM = defDur.m;
+
+            let soldierHintHtml = '';
+            if (item.category === 'soldiers') {
+                const waitJob = typeof getWaitJobForTimerEnd === 'function' ? getWaitJobForTimerEnd(accId, 'soldiers', now) : null;
+                const revPlan = typeof getSoldierReversePlan === 'function' ? getSoldierReversePlan(accId, null, now) : null;
+                if (waitJob) {
+                    soldierHintHtml = `<div class="reverse-hint-bar wait">⏳ 等緊 ${waitJob.timeStr} 職位開練</div>`;
+                } else if (revPlan) {
+                    soldierHintHtml = `
+                        <div class="reverse-hint-bar">
+                            <span>🎯 趕 ${revPlan.jobTimeHM}：建議練 <strong>${revPlan.rangeText}</strong></span>
+                            <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入</button>
+                        </div>
+                    `;
+                } else if (typeof generateFutureJobOptions === 'function') {
+                    soldierHintHtml = `
+                        <div class="todo-reverse-row">
+                            <span>試揀搶到時段：</span>
+                            <select class="todo-time-select" id="todo_rev_sel_${idx}" onchange="onTodoReverseJobChange(${idx}, '${accId}', this.value)">
+                                ${generateFutureJobOptions('', '選擇時段反推')}
+                            </select>
+                        </div>
+                        <div id="todo_rev_hint_${idx}"></div>
+                    `;
+                }
+            }
 
             let presetBtns = '';
             if (item.category === 'master') {
@@ -948,6 +1164,7 @@ function renderBellUI(forceRebuild = false) {
 
             renewControlHtml = `
                 <div class="todo-renew-box" id="todo_box_${idx}">
+                    ${soldierHintHtml}
                     <div class="todo-renew-row">
                         <span style="font-weight:700;">🔄 下一輪：</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="todo-mini-input" id="todo_d_${idx}" value="${defD}" maxlength="2"
