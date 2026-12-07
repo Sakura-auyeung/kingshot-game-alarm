@@ -776,7 +776,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         }
 
         quickEventModalTz = curTz;
-        titleEl.innerHTML = `${icon ? `<img class="quick-notif-title-icon" src="${escapeAttr(icon)}" alt="">` : ''}<span>[${escapeAttr(groupLabel)}] ${escapeAttr(title)}</span>`;
+        titleEl.innerHTML = `${icon ? `<img class="quick-notif-title-icon" src="${escapeAttr(icon)}" alt="">` : ''}<span class="quick-notif-title-text">[${escapeAttr(groupLabel)}] ${escapeAttr(title)}</span>`;
         subEl.innerText = customSubTitle || eventObj.message || '直接手打日期（MMDD）或時間（HHMM），按 Enter 即儲存更新';
 
         const isDropdown = (key === 'swordland' || key === 'tac') && typeof EV_PLACEHOLDER_SLOTS !== 'undefined';
@@ -847,7 +847,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
             ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
             : `<option value="">選擇時段</option>`;
 
-        titleEl.innerHTML = `<span>🏛️ 預約 ${jobLabel}</span>${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span>`;
+        titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ 預約 ${jobLabel}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
         subEl.innerText = customSubTitle || eventObj.message || '選擇下一輪職位時段後按確認，會自動將待辦標記完成';
         bodyEl.innerHTML = `
             <div class="quick-event-row">
@@ -939,10 +939,10 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     }
 
     if (isJobStart) {
-        titleEl.innerHTML = `<span>🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}</span>${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span>`;
+        titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
         subEl.innerText = customSubTitle || '職位 Buff 生效中！直接輸入新一輪倒數時間，打完按 Enter 即開練';
     } else {
-        titleEl.innerHTML = `<span>${catLabels[timerCat] || '⏱️ 計時器'}</span>${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span>`;
+        titleEl.innerHTML = `<span class="quick-notif-title-text">${catLabels[timerCat] || '⏱️ 計時器'}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
         subEl.innerText = customSubTitle || '輸入新一輪倒數時間（打完按 Enter 即開始並完成待辦）';
     }
 
