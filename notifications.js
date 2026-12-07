@@ -1,7 +1,18 @@
 // ==========================================
-// NOTIFICATIONS.JS：鈴聲提示、靜音桌面通知與鈴鐺待辦清單（支援 Firebase 跨電腦雲端同步）
+// NOTIFICATIONS.JS：鈴聲提示、靜音桌面通知（支援活動圖示＋點擊彈手打視窗）、鈴鐺待辦瘦身與自動銷案
 // ==========================================
 let lastNotifCloudJson = '';
+let activeQuickNotifPayload = null;
+let quickEventModalTz = 'UTC';
+
+function resolveNotifIconUrl(iconPath) {
+    if (!iconPath) return new URL('./assets/chara_face_1-1.png', window.location.href).href;
+    try {
+        return new URL(iconPath, window.location.href).href;
+    } catch (e) {
+        return './assets/chara_face_1-1.png';
+    }
+}
 
 async function ensureAudioContextUnlocked() {
     try {
@@ -51,7 +62,8 @@ function startRinging() {
     if (ringInterval) return;
     ringInterval = setInterval(() => {
         const unreadCount = notifHistory.filter(n => n.unread).length;
-        if (unreadCount > 0) {
+        const hasOpenPopup = Array.isArray(activeSystemNotifications) && activeSystemNotifications.length > 0;
+        if (unreadCount > 0 || hasOpenPopup) {
             playSingleChime();
         } else {
             stopRinging();
@@ -87,13 +99,14 @@ function requestDesktopNotificationPermission() {
     }
 }
 
-function sendDesktopNotification(title, body, tagId = '') {
+function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPayload = null) {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'granted') {
         try {
+            const resolvedIcon = resolveNotifIconUrl(iconUrl);
             const n = new Notification(title, {
                 body: body,
-                icon: './assets/chara_face_1-1.png',
+                icon: resolvedIcon,
                 tag: tagId || `alarm_${Date.now()}`,
                 renotify: true,
                 requireInteraction: true,
@@ -101,25 +114,31 @@ function sendDesktopNotification(title, body, tagId = '') {
             });
             activeSystemNotifications.push(n);
 
-            // 喺 Windows 關閉通知時直接停止響鈴，無須彈待辦清單
             n.onclose = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
-                stopRinging();
+                if (notifHistory.filter(item => item.unread).length === 0 && activeSystemNotifications.length === 0) {
+                    stopRinging();
+                }
             };
 
-            // 點擊 Windows 通知亦直接停止響鈴並關閉通知，唔再夾硬彈待辦清單
+            // 點擊 Windows 通知：切返網頁最前、停響並打開快速手打彈窗
             n.onclick = () => {
+                const idx = activeSystemNotifications.indexOf(n);
+                if (idx !== -1) activeSystemNotifications.splice(idx, 1);
                 stopRinging();
                 try { window.focus(); } catch (e) {}
                 n.close();
+                if (notifPayload) {
+                    setTimeout(() => openQuickNotifModal(notifPayload), 60);
+                }
             };
         } catch (e) {}
     } else if (Notification.permission === 'default') {
         Notification.requestPermission().then((perm) => {
             updateNotifBadgeUI();
             if (perm === 'granted') {
-                sendDesktopNotification(title, body, tagId);
+                sendDesktopNotification(title, body, tagId, iconUrl, notifPayload);
             }
         });
     }
@@ -140,14 +159,14 @@ function testAlarm() {
     };
     pushNotificationEvent(evObj, false);
     startRinging();
-    sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒（喺 Windows 關閉即停響）', msg, evObj.id);
+    sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒（點擊通知即彈手打視窗）', msg, evObj.id, '', evObj);
 }
 
-// 待辦清單 & 提醒紀錄系統（本機 + Firebase 雲端即時雙向同步）
+// 待辦清單 & 提醒紀錄系統（活動通知唔入待辦；只留士兵／科技／大師／沐光／職位接力）
 function loadNotifHistory() {
     try {
         const raw = localStorage.getItem(NOTIF_HISTORY_KEY);
-        if (raw) notifHistory = JSON.parse(raw) || [];
+        if (raw) notifHistory = (JSON.parse(raw) || []).filter(n => n && n.category !== 'event_alarm');
     } catch (e) {
         notifHistory = [];
     }
@@ -158,7 +177,7 @@ function loadNotifHistory() {
 }
 
 function saveNotifHistory(skipCloudSync = false) {
-    notifHistory = notifHistory.slice(0, 40);
+    notifHistory = notifHistory.filter(n => n && n.category !== 'event_alarm').slice(0, 40);
     try {
         localStorage.setItem(NOTIF_HISTORY_KEY, JSON.stringify(notifHistory));
     } catch (e) {}
@@ -184,7 +203,7 @@ function initNotifCloudSync() {
             }
             return;
         }
-        const arr = (Array.isArray(val) ? val : Object.values(val)).filter(Boolean);
+        const arr = (Array.isArray(val) ? val : Object.values(val)).filter(n => n && n.category !== 'event_alarm');
         const json = JSON.stringify(arr);
         if (json === lastNotifCloudJson) return;
         lastNotifCloudJson = json;
@@ -196,7 +215,7 @@ function initNotifCloudSync() {
             localStorage.setItem(NOTIF_HISTORY_KEY, json);
         } catch (e) {}
         renderBellUI(false);
-        if (notifHistory.filter(n => n.unread).length === 0) {
+        if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) {
             stopRinging();
         }
     });
@@ -204,26 +223,65 @@ function initNotifCloudSync() {
 
 function pushNotificationEvent(eventObj, shouldAlert = true) {
     if (!eventObj || !eventObj.id) return;
+
+    // 活動開打提醒：唔入待辦清單，淨係負責響鈴同彈出帶活動圖示嘅桌面通知
+    if (eventObj.category === 'event_alarm') {
+        if (shouldAlert) {
+            startRinging();
+            const titleText = eventObj.title || '⚔️ 活動鬧鐘提醒';
+            sendDesktopNotification(titleText, eventObj.message, eventObj.id, eventObj.icon || '', eventObj);
+        }
+        return;
+    }
+
     if (notifHistory.some(n => n.id === eventObj.id)) return;
 
-    notifHistory.unshift({
+    const record = {
         id: eventObj.id,
         accId: eventObj.accId || 'z',
         category: eventObj.category || 'soldiers',
         itemId: eventObj.itemId ?? null,
         recommendedTime: eventObj.recommendedTime || '',
+        icon: eventObj.icon || '',
         message: eventObj.message,
         timestamp: eventObj.timestamp || getAccurateNow().getTime(),
         unread: true
-    });
+    };
 
+    notifHistory.unshift(record);
     saveNotifHistory(false);
     renderBellUI(false);
 
     if (shouldAlert) {
         startRinging();
-        const titleText = eventObj.title || (eventObj.category === 'event_alarm' ? '⚔️ 活動鬧鐘提醒' : '⏰ 遊戲鬧鐘提醒');
-        sendDesktopNotification(titleText, eventObj.message, eventObj.id);
+        const titleText = eventObj.title || '⏰ 遊戲鬧鐘提醒';
+        sendDesktopNotification(titleText, record.message, record.id, record.icon || '', record);
+    }
+}
+
+// 開新計時或確認職位時，自動幫對應項目銷案（標記已完成）
+function autoResolveTodosForAction(accId, categories, itemId = null) {
+    const catList = Array.isArray(categories) ? categories : [categories];
+    let changed = false;
+
+    notifHistory.forEach(n => {
+        if (!n || !n.unread) return;
+        const nAcc = n.accId || inferAccIdFromMessage(n.message);
+        if (nAcc !== accId || !catList.includes(n.category)) return;
+
+        if (itemId !== null && itemId !== undefined && n.itemId !== null && n.itemId !== undefined) {
+            if (String(n.itemId) !== String(itemId)) return;
+        }
+        n.unread = false;
+        changed = true;
+    });
+
+    if (changed) {
+        saveNotifHistory(false);
+        renderBellUI(true);
+        if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) {
+            stopRinging();
+        }
     }
 }
 
@@ -237,7 +295,6 @@ function toggleBellDropdown(event) {
     if (drop) {
         drop.classList.toggle('open');
         if (drop.classList.contains('open')) {
-            // 唔再單靠打開待辦清單就停止響鈴，保留響鈴直到喺 Windows 通知關閉或將待辦標記完成
             renderBellUI(true);
         }
     }
@@ -249,14 +306,14 @@ function toggleTodoDone(notifId) {
     item.unread = !item.unread;
     saveNotifHistory(false);
     renderBellUI(true);
-    if (notifHistory.filter(n => n.unread).length === 0) stopRinging();
+    if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) stopRinging();
 }
 
 function markAllNotifsRead() {
     notifHistory.forEach(n => { n.unread = false; });
     saveNotifHistory(false);
     renderBellUI(true);
-    stopRinging();
+    if (activeSystemNotifications.length === 0) stopRinging();
 }
 
 function clearAllNotifs() {
@@ -395,10 +452,11 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m) {
 
     const notifItem = notifHistory.find(n => n.id === notifId);
     if (notifItem) notifItem.unread = false;
+    autoResolveTodosForAction(accId, [category], itemId);
 
     saveNotifHistory(false);
     renderBellUI(true);
-    if (notifHistory.filter(n => n.unread).length === 0) stopRinging();
+    if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) stopRinging();
 }
 
 function submitTodoCustomRound(idx, notifId, accId, category, itemId) {
@@ -448,10 +506,11 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
     const markTodoComplete = () => {
         const notifItem = notifHistory.find(n => n.id === notifId);
         if (notifItem) notifItem.unread = false;
+        autoResolveTodosForAction(accId, [`job_${jType}`, `cooldown_${jType}`]);
 
         saveNotifHistory(false);
         renderBellUI(true);
-        if (notifHistory.filter(n => n.unread).length === 0) stopRinging();
+        if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) stopRinging();
     };
 
     if (typeof setJobTime === 'function') {
@@ -466,6 +525,352 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
 function submitTodoJobConfirm(idx, notifId, accId, jType) {
     const sel = document.getElementById(`todo_job_sel_${idx}`);
     confirmJobFromTodo(notifId, accId, jType, sel ? sel.value : '');
+}
+
+// --- 點擊 Windows 桌面通知後彈出快速手打視窗 ---
+function closeQuickNotifModal() {
+    const modal = document.getElementById('quickNotifModal');
+    if (modal) modal.classList.remove('open');
+    activeQuickNotifPayload = null;
+}
+
+function handleQuickTimerArrowNav(event, prevIdStr, nextIdStr) {
+    if (event.key === 'ArrowLeft' && prevIdStr) {
+        event.preventDefault();
+        const prevEl = document.getElementById(prevIdStr);
+        if (prevEl) { prevEl.focus(); prevEl.select(); }
+    } else if (event.key === 'ArrowRight' && nextIdStr) {
+        event.preventDefault();
+        const nextEl = document.getElementById(nextIdStr);
+        if (nextEl) { nextEl.focus(); nextEl.select(); }
+    } else if (event.key === 'Enter') {
+        event.preventDefault();
+        saveQuickNotifModal();
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeQuickNotifModal();
+    }
+}
+
+function startQuickPreset(d, h, m) {
+    if (!activeQuickNotifPayload) return;
+    const { id, accId, category, itemId } = activeQuickNotifPayload;
+    closeQuickNotifModal();
+    startNewRoundFromTodo(id, accId, category, itemId, d, h, m);
+}
+
+function toggleQuickEventTz() {
+    const dateInput = document.getElementById('quick_ev_date');
+    const timeInput = document.getElementById('quick_ev_time');
+    const tzBtn = document.getElementById('quick_ev_tz_btn');
+    if (!tzBtn) return;
+
+    const oldTz = quickEventModalTz;
+    const newTz = oldTz === 'UTC' ? 'HKT' : 'UTC';
+
+    if (dateInput && timeInput && typeof evParseDateTime === 'function' && typeof evFormatPartsInTz === 'function') {
+        const curDate = typeof evNormalizeManualDateInput === 'function'
+            ? evNormalizeManualDateInput(dateInput.value)
+            : dateInput.value;
+        const curTime = timeInput.tagName === 'SELECT'
+            ? timeInput.value
+            : (typeof evNormalizeManualTimeInput === 'function' ? evNormalizeManualTimeInput(timeInput.value, true) : timeInput.value);
+
+        const dt = evParseDateTime(curDate, curTime, oldTz);
+        if (dt) {
+            const conv = evFormatPartsInTz(dt, newTz);
+            if (conv) {
+                dateInput.value = conv.dateStr;
+                if (timeInput.tagName === 'SELECT' && activeQuickNotifPayload?.eventMeta) {
+                    const key = activeQuickNotifPayload.eventMeta.key;
+                    const baseList = (typeof EV_PLACEHOLDER_SLOTS !== 'undefined' && EV_PLACEHOLDER_SLOTS[key]) || [];
+                    const idx = baseList.findIndex(t => typeof evConvertSlotTimeFromUtc === 'function' && evConvertSlotTimeFromUtc(t, oldTz) === curTime);
+                    timeInput.innerHTML = baseList.map((utcT, i) => {
+                        const dispT = evConvertSlotTimeFromUtc(utcT, newTz);
+                        const sel = (i === idx || dispT === conv.timeStr) ? 'selected' : '';
+                        return `<option value="${dispT}" ${sel}>${dispT} (佔位${i + 1})</option>`;
+                    }).join('');
+                } else {
+                    timeInput.value = conv.timeStr;
+                }
+            }
+        }
+    }
+
+    quickEventModalTz = newTz;
+    tzBtn.className = `quick-tz-btn ${newTz === 'HKT' ? 'hkt' : 'utc'}`;
+    tzBtn.innerText = newTz;
+}
+
+function openQuickNotifModal(eventObj) {
+    if (!eventObj) return;
+    const modal = document.getElementById('quickNotifModal');
+    const titleEl = document.getElementById('quickNotifTitle');
+    const subEl = document.getElementById('quickNotifSub');
+    const bodyEl = document.getElementById('quickNotifBody');
+    const saveBtn = document.getElementById('quickNotifSaveBtn');
+    if (!modal || !titleEl || !subEl || !bodyEl || !saveBtn) return;
+
+    activeQuickNotifPayload = eventObj;
+    const accId = eventObj.accId || inferAccIdFromMessage(eventObj.message);
+    const accName = typeof getDisplayAccountName === 'function' ? getDisplayAccountName(accId) : accId.toUpperCase();
+    const cat = eventObj.category || 'soldiers';
+
+    // 類型 1：活動鬧鐘（點擊通知即改該活動日期／時間）
+    if (cat === 'event_alarm' && eventObj.eventMeta && typeof eventsState !== 'undefined') {
+        const meta = eventObj.eventMeta;
+        const { scope, key, lvIdx, slotIdx, icon, title, groupLabel } = meta;
+
+        let curDate = '';
+        let curTime = '';
+        let curTz = 'UTC';
+
+        if (scope === 'er' && eventsState.personal?.eternity) {
+            curDate = eventsState.personal.eternity.date || '';
+            curTz = eventsState.personal.eternity.tz || 'UTC';
+            curTime = eventsState.personal.eternity.slots?.[slotIdx]?.time || '';
+        } else if (eventsState.alliances?.[scope]) {
+            if (key === 'cesares' && lvIdx !== null && lvIdx !== undefined) {
+                const lvObj = eventsState.alliances[scope].cesares?.levels?.[lvIdx];
+                if (lvObj) {
+                    curDate = lvObj.date || '';
+                    curTime = lvObj.time || '';
+                    curTz = lvObj.tz || 'UTC';
+                }
+            } else if (eventsState.alliances[scope][key]) {
+                const obj = eventsState.alliances[scope][key];
+                curDate = obj.date || '';
+                curTime = obj.time || '';
+                curTz = obj.tz || 'UTC';
+            }
+        }
+
+        quickEventModalTz = curTz;
+        titleEl.innerHTML = `${icon ? `<img class="quick-notif-title-icon" src="${escapeAttr(icon)}" alt="">` : ''}<span>[${escapeAttr(groupLabel)}] ${escapeAttr(title)}</span>`;
+        subEl.innerText = eventObj.message || '直接手打日期（MMDD）或時間（HHMM），按 Enter 即儲存更新';
+
+        const isDropdown = (key === 'swordland' || key === 'tac') && typeof EV_PLACEHOLDER_SLOTS !== 'undefined';
+        let timeHtml = '';
+        if (isDropdown) {
+            const baseSlots = EV_PLACEHOLDER_SLOTS[key] || [];
+            timeHtml = `
+                <select class="quick-event-select" id="quick_ev_time"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
+                    ${baseSlots.map((utcT, i) => {
+                        const dispT = typeof evConvertSlotTimeFromUtc === 'function' ? evConvertSlotTimeFromUtc(utcT, curTz) : utcT;
+                        return `<option value="${dispT}" ${curTime === dispT ? 'selected' : ''}>${dispT} (佔位${i + 1})</option>`;
+                    }).join('')}
+                </select>
+            `;
+        } else {
+            timeHtml = `
+                <input type="text" inputmode="numeric" class="quick-event-time" id="quick_ev_time"
+                    value="${escapeAttr(curTime)}" placeholder="HHMM" maxlength="5"
+                    onfocus="this.select()"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
+            `;
+        }
+
+        bodyEl.innerHTML = `
+            <div class="quick-event-row">
+                <input type="text" inputmode="numeric" class="quick-event-date" id="quick_ev_date"
+                    value="${escapeAttr(curDate)}" placeholder="MMDD" maxlength="10"
+                    onfocus="this.select()"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
+                ${timeHtml}
+                <button type="button" class="quick-tz-btn ${curTz === 'HKT' ? 'hkt' : 'utc'}" id="quick_ev_tz_btn"
+                    onclick="toggleQuickEventTz()">${curTz}</button>
+            </div>
+            <div class="quick-hint-note">💡 日期可直打 4 碼月日（例 1208）、時間直打 4 碼（例 1900）</div>
+        `;
+        saveBtn.innerText = '儲存並更新';
+        modal.classList.add('open');
+
+        setTimeout(() => {
+            const focusEl = document.getElementById('quick_ev_time');
+            if (focusEl) {
+                focusEl.focus();
+                if (typeof focusEl.select === 'function') focusEl.select();
+            }
+        }, 50);
+        return;
+    }
+
+    // 類型 2：職位通知（快速選時段確認預約）
+    if (cat === 'cooldown_soldier' || cat === 'cooldown_tech' || cat === 'job_soldier' || cat === 'job_tech') {
+        const jType = cat.includes('soldier') ? 'soldier' : 'tech';
+        const jCat = jType === 'soldier' ? 'soldiers' : 'tech';
+        const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
+        const jobLabel = jType === 'soldier' ? '士兵職位' : '科技職位';
+
+        const currentJobTime = store[accId] ? store[accId][timeKey] : '';
+        let liveRecTime = '';
+        if (typeof getLatestActiveCategoryEndDate === 'function' && typeof getRecommendedJobSlotFromDate === 'function') {
+            const latestEnd = getLatestActiveCategoryEndDate(accId, jCat);
+            const latestSlot = latestEnd ? getRecommendedJobSlotFromDate(latestEnd) : null;
+            if (latestSlot) liveRecTime = formatTimeHM(latestSlot);
+        }
+        const selectedTime = currentJobTime || liveRecTime || eventObj.recommendedTime || '';
+        const optionsHtml = typeof generateJobOptions === 'function'
+            ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
+            : `<option value="">選擇時段</option>`;
+
+        titleEl.innerHTML = `<span>🏛️ 預約 ${jobLabel}｜${escapeAttr(accName)}</span>`;
+        subEl.innerText = eventObj.message || '選擇下一輪職位時段後按確認，會自動將待辦標記完成';
+        bodyEl.innerHTML = `
+            <div class="quick-event-row">
+                <select class="quick-event-select" id="quick_job_sel"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
+                    ${optionsHtml}
+                </select>
+            </div>
+        `;
+        saveBtn.innerText = '✔ 確認預約';
+        modal.classList.add('open');
+        setTimeout(() => {
+            const sel = document.getElementById('quick_job_sel');
+            if (sel) sel.focus();
+        }, 50);
+        return;
+    }
+
+    // 類型 3：士兵／科技／大師／沐光計時器（快速手打下一輪時間）
+    const catLabels = {
+        soldiers: '⚔️ 士兵訓練',
+        tech: '🔬 科技研究',
+        master: '📖 大師技能',
+        sunlight: '☀️ 沐光之旅'
+    };
+    const defDur = getDefaultDurationForCategory(accId, cat, eventObj.itemId);
+    let presetHtml = '';
+    if (cat === 'master') {
+        presetHtml = `
+            <div class="quick-presets-row">
+                <button type="button" class="quick-preset-btn" onclick="startQuickPreset(0,0,10)">10分</button>
+                <button type="button" class="quick-preset-btn" onclick="startQuickPreset(0,2,0)">2時</button>
+                <button type="button" class="quick-preset-btn" onclick="startQuickPreset(0,10,0)">10時</button>
+                <button type="button" class="quick-preset-btn" onclick="startQuickPreset(0,23,0)">23時</button>
+                <button type="button" class="quick-preset-btn" onclick="startQuickPreset(3,0,0)">3天</button>
+                <button type="button" class="quick-preset-btn" onclick="startQuickPreset(5,0,0)">5天</button>
+            </div>
+        `;
+    } else if (cat === 'sunlight') {
+        presetHtml = `
+            <div class="quick-presets-row">
+                <button type="button" class="quick-preset-btn" onclick="startQuickPreset(0,8,0)">▶ 8小時整</button>
+            </div>
+        `;
+    }
+
+    titleEl.innerHTML = `<span>${catLabels[cat] || '⏱️ 計時器'}｜${escapeAttr(accName)}</span>`;
+    subEl.innerText = '輸入新一輪倒數時間（打完按 Enter 即開始並完成待辦）';
+    bodyEl.innerHTML = `
+        <div class="quick-timer-inputs">
+            <input type="text" inputmode="numeric" class="quick-num-input" id="quick_d" value="${defDur.d}" maxlength="2"
+                onfocus="this.select()"
+                onkeydown="handleQuickTimerArrowNav(event, null, 'quick_h')"
+                oninput="handleTodoNumberInput(event, this, 'd', 'quick_h')"><span>天</span>
+            <input type="text" inputmode="numeric" class="quick-num-input" id="quick_h" value="${formatPad(defDur.h)}" maxlength="2"
+                onfocus="this.select()"
+                onkeydown="handleQuickTimerArrowNav(event, 'quick_d', 'quick_m')"
+                oninput="handleTodoNumberInput(event, this, 'h', 'quick_m')"><span>時</span>
+            <input type="text" inputmode="numeric" class="quick-num-input" id="quick_m" value="${formatPad(defDur.m)}" maxlength="2"
+                onfocus="this.select()"
+                onkeydown="handleQuickTimerArrowNav(event, 'quick_h', null)"
+                oninput="handleTodoNumberInput(event, this, 'm', null)"><span>分</span>
+        </div>
+        ${presetHtml}
+    `;
+    saveBtn.innerText = '▶ 開始新一輪';
+    modal.classList.add('open');
+
+    setTimeout(() => {
+        const dEl = document.getElementById('quick_d');
+        if (dEl) {
+            dEl.focus();
+            dEl.select();
+        }
+    }, 50);
+}
+
+function saveQuickNotifModal() {
+    if (!activeQuickNotifPayload) {
+        closeQuickNotifModal();
+        return;
+    }
+    const payload = activeQuickNotifPayload;
+    const cat = payload.category || 'soldiers';
+
+    if (cat === 'event_alarm' && payload.eventMeta && typeof eventsState !== 'undefined') {
+        const { scope, key, lvIdx, slotIdx } = payload.eventMeta;
+        const dateEl = document.getElementById('quick_ev_date');
+        const timeEl = document.getElementById('quick_ev_time');
+        const newDate = dateEl && typeof evNormalizeManualDateInput === 'function'
+            ? evNormalizeManualDateInput(dateEl.value)
+            : (dateEl ? dateEl.value.trim() : '');
+        const newTime = timeEl
+            ? (timeEl.tagName === 'SELECT'
+                ? timeEl.value
+                : (typeof evNormalizeManualTimeInput === 'function'
+                    ? evNormalizeManualTimeInput(timeEl.value, key === 'cesares')
+                    : timeEl.value.trim()))
+            : '';
+
+        if (!newDate) {
+            alert('請輸入有效日期（例：1208 或 2026-12-08）');
+            if (dateEl) dateEl.focus();
+            return;
+        }
+        if (key !== 'cesares' && !newTime) {
+            alert('請輸入有效時間（例：1900 或 19:00）');
+            if (timeEl) timeEl.focus();
+            return;
+        }
+
+        if (scope === 'er' && eventsState.personal?.eternity) {
+            eventsState.personal.eternity.date = newDate;
+            eventsState.personal.eternity.tz = quickEventModalTz;
+            if (slotIdx !== null && eventsState.personal.eternity.slots?.[slotIdx]) {
+                eventsState.personal.eternity.slots[slotIdx].time = newTime;
+            }
+        } else if (eventsState.alliances?.[scope]) {
+            if (key === 'cesares' && lvIdx !== null && eventsState.alliances[scope].cesares?.levels?.[lvIdx]) {
+                const lvObj = eventsState.alliances[scope].cesares.levels[lvIdx];
+                lvObj.date = newDate;
+                lvObj.time = newTime;
+                lvObj.tz = quickEventModalTz;
+            } else if (eventsState.alliances[scope][key]) {
+                const obj = eventsState.alliances[scope][key];
+                obj.date = newDate;
+                obj.time = newTime;
+                obj.tz = quickEventModalTz;
+            }
+        }
+
+        if (typeof evSaveState === 'function') evSaveState();
+        if (document.getElementById('eventsView')?.style.display === 'flex' && typeof renderEventsView === 'function') {
+            renderEventsView();
+        }
+        closeQuickNotifModal();
+        return;
+    }
+
+    if (cat === 'cooldown_soldier' || cat === 'cooldown_tech' || cat === 'job_soldier' || cat === 'job_tech') {
+        const jType = cat.includes('soldier') ? 'soldier' : 'tech';
+        const accId = payload.accId || inferAccIdFromMessage(payload.message);
+        const sel = document.getElementById('quick_job_sel');
+        const val = sel ? sel.value : '';
+        closeQuickNotifModal();
+        confirmJobFromTodo(payload.id, accId, jType, val);
+        return;
+    }
+
+    const d = parseTodoNumber(document.getElementById('quick_d')?.value);
+    const h = parseTodoNumber(document.getElementById('quick_h')?.value);
+    const m = parseTodoNumber(document.getElementById('quick_m')?.value);
+    const accId = payload.accId || inferAccIdFromMessage(payload.message);
+    closeQuickNotifModal();
+    startNewRoundFromTodo(payload.id, accId, cat, payload.itemId, d, h, m);
 }
 
 function renderBellUI(forceRebuild = false) {
@@ -509,6 +914,9 @@ function renderBellUI(forceRebuild = false) {
             ? `'${escapeAttr(String(item.itemId))}'`
             : 'null';
         const bigEmoji = getCategoryEmoji(item.category, item.message);
+        const leadingIconHtml = item.icon
+            ? `<img class="todo-event-icon" src="${escapeAttr(item.icon)}" alt="">`
+            : `<span class="todo-big-emoji">${bigEmoji}</span>`;
         const cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️|🏆)\s*/g, ' ').replace(/\s+/g, ' ').trim();
         let renewControlHtml = '';
 
@@ -593,7 +1001,7 @@ function renderBellUI(forceRebuild = false) {
         return `
             <div class="todo-item ${item.unread ? 'pending' : 'done'} acc-${accId}">
                 <div class="todo-top-row">
-                    <span class="todo-big-emoji">${bigEmoji}</span>
+                    ${leadingIconHtml}
                     <div class="todo-msg-wrap">
                         <div class="todo-item-msg">${cleanMessage}</div>
                         <div class="todo-item-meta">
