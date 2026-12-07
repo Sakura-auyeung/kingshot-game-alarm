@@ -1,5 +1,5 @@
 /* ==========================================
-   TIMERS.CSS：主畫面 3 欄計時器、職位狀態卡片（同列等高 + 鎖定禁用）、相撞提示與時間線管理頁
+   TIMERS.CSS：主畫面 3 欄計時器、職位狀態卡片（同列等高 + 鎖定禁用）、相撞提示、時間線管理頁與快速手打彈窗
    ========================================== */
 .grid-view {
     display: grid;
@@ -52,7 +52,7 @@
 .timer-item-row {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     width: 100%;
     margin-bottom: 6px;
 }
@@ -60,9 +60,10 @@
     margin-bottom: 0;
 }
 
+/* 上方計時器黃色花花編號：外框放大至 34px，數字保持清晰易讀 */
 .left-slot-box {
-    width: 28px;
-    height: 28px;
+    width: 34px;
+    height: 34px;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
@@ -73,14 +74,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 34px;
+    height: 34px;
     background-image: url('./assets/bg_epi_num.svg');
     background-size: contain;
     background-repeat: no-repeat;
     background-position: center;
     font-family: var(--font-body);
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 800;
     color: #FFFFFF;
     text-shadow: 0 1px 2px rgba(92, 61, 46, 0.45);
@@ -112,8 +113,8 @@
     border-left: 6px solid #FFF6D6;
 }
 
-.due-today { border: 3px solid #B8292F !important; }
-.due-tomorrow { border: 3px solid #1D4E89 !important; }
+.due-today { border: 3.5px solid #B8292F !important; }
+.due-tomorrow { border: 3.5px solid #1D4E89 !important; }
 
 .timer-main-row {
     display: flex;
@@ -356,6 +357,11 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 2px;
+    min-width: 0;
 }
 
 .job-front-hint.conflict-warn {
@@ -667,4 +673,239 @@ select:disabled {
         grid-template-columns: 1fr;
         gap: 16px;
     }
+}
+
+/* 職位預約框：螢光筆日期／倒數 ＋ 下方縮細版黃色迷你花花時間 */
+.job-hl-mark,
+.job-hl-countdown {
+    display: inline-block;
+    padding: 0 4px;
+    font-weight: 800;
+    color: var(--cocoa);
+    background: linear-gradient(180deg, transparent 36%, #FFF078 36%, #FFE352 94%, transparent 94%);
+    border-radius: 3px;
+}
+
+.job-hl-countdown {
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+}
+
+.job-hl-countdown.cooldown {
+    color: #A62626;
+    background: linear-gradient(180deg, transparent 36%, #FFD6D6 36%, #FFBABA 94%, transparent 94%);
+}
+
+.job-pipe {
+    color: #C7B29B;
+    font-weight: 700;
+    margin: 0 2px;
+    flex-shrink: 0;
+}
+
+.job-q-list {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.job-q-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.flower-seq-badge.mini {
+    width: 17px;
+    height: 17px;
+    font-size: 10px;
+    flex-shrink: 0;
+}
+
+.job-q-time {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--cocoa);
+    font-variant-numeric: tabular-nums;
+}
+
+.job-conflict-inline {
+    color: #B42318;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 鈴鐺通知面板：活動圖示 */
+.todo-event-icon {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    border-radius: 7px;
+    flex-shrink: 0;
+    background: #FFFDF9;
+    border: 1px solid #EFE2D2;
+    padding: 2px;
+    box-sizing: border-box;
+}
+
+/* 點擊 Windows 通知快速手打彈窗（沿用奶油風角色視窗外觀） */
+.quick-notif-modal {
+    max-width: 400px;
+}
+
+.quick-notif-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.quick-notif-title-icon {
+    width: 26px;
+    height: 26px;
+    object-fit: contain;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+
+.quick-notif-sub {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--cocoa-light);
+    margin-bottom: 12px;
+    line-height: 1.4;
+}
+
+.quick-notif-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.quick-timer-inputs {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--cocoa);
+}
+
+.quick-num-input {
+    width: 56px;
+    height: 40px;
+    border: 2px solid #DFCBB5;
+    border-radius: 12px;
+    background: #FFFDF9;
+    text-align: center;
+    font-family: var(--font-body);
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--cocoa);
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+}
+
+.quick-num-input:focus {
+    outline: none;
+    border-color: #4A90E2;
+    box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.2);
+}
+
+.quick-presets-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+
+.quick-preset-btn {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1.5px solid #E2CEB7;
+    background: #FAF3E8;
+    color: var(--cocoa);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+.quick-preset-btn:hover {
+    background: #F1E1CA;
+}
+
+.quick-event-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.quick-event-date,
+.quick-event-time,
+.quick-event-select {
+    height: 38px;
+    padding: 4px 10px;
+    border-radius: 11px;
+    border: 2px solid #DFCBB5;
+    background: #FFFDF9;
+    font-family: var(--font-body);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--cocoa);
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+}
+
+.quick-event-date {
+    width: 125px;
+    text-align: center;
+}
+
+.quick-event-time {
+    width: 84px;
+    text-align: center;
+}
+
+.quick-event-select {
+    flex: 1;
+    min-width: 130px;
+}
+
+.quick-event-date:focus,
+.quick-event-time:focus,
+.quick-event-select:focus {
+    outline: none;
+    border-color: #4A90E2;
+    box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.2);
+}
+
+.quick-tz-btn {
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1.5px solid #D9C3AC;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+.quick-tz-btn.utc {
+    background: #E9F2FF;
+    border-color: #9EC0F8;
+    color: #214B8F;
+}
+.quick-tz-btn.hkt {
+    background: #FFF0DF;
+    border-color: #F4BA7A;
+    color: #9A4A00;
+}
+
+.quick-hint-note {
+    font-size: 11.5px;
+    color: var(--cocoa-light);
+    font-weight: 600;
 }
