@@ -304,7 +304,7 @@ function renderTimerRow(accId, category, item, index, isMulti) {
             if (revPlan) {
                 presetHtml = `
                     <div class="timer-reverse-hint">
-                        <span>🎯 趕 ${revPlan.jobTimeHM}：練 <strong>${revPlan.rangeText}</strong></span>
+                        <span>🎯 趕 ${revPlan.jobTimeHM}：練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
                         <button type="button" class="btn-fill-reverse" onclick="fillGridReverseInputs('${accId}', ${item.id}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入</button>
                     </div>
                 `;
