@@ -102,13 +102,22 @@ function getRecommendedJobSlotFromDate(endDate) {
     if (!endDate || isNaN(endDate.getTime())) return null;
     const d = new Date(endDate.getTime());
     const mins = d.getMinutes();
-    if (mins === 0 || mins === 30) {
-        d.setSeconds(0, 0);
-    } else if (mins < 30) {
+
+    // 每半小時時段需預留至少 10 分鐘操作時間（:20 / :50 為界）
+    if (mins <= 20) {
+        d.setMinutes(0, 0, 0);
+    } else if (mins <= 50) {
         d.setMinutes(30, 0, 0);
     } else {
         d.setHours(d.getHours() + 1, 0, 0, 0);
     }
+
+    // 若該時段已經開始（例如而家 21:35、短輪 21:47 完），自動順推至下一個未來時段，避免當成過期
+    const nowMs = getAccurateNow().getTime();
+    while (d.getTime() <= nowMs) {
+        d.setTime(d.getTime() + 30 * 60 * 1000);
+    }
+
     return d;
 }
 
