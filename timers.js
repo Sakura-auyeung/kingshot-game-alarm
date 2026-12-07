@@ -1,5 +1,5 @@
 // ==========================================
-// TIMERS.JS：計時器輸入、主畫面渲染、時間線渲染、活動鬧鐘接駁、分頁切換與啟動
+// TIMERS.JS：計時器輸入、主畫面渲染、時間線渲染、活動鬧鐘接駁、自動銷案、分頁切換與啟動
 // ==========================================
 
 function onTimerInputFocus(inputEl) {
@@ -141,6 +141,11 @@ function startTimer(accId, category, id) {
     }
     if (category === 'tech' && typeof autoSyncJobFromTimer === 'function') {
         autoSyncJobFromTimer(accId, 'tech', endDate);
+    }
+
+    // 主畫面直接開新一輪時，同步將對應類別（同格）未完成待辦標記為已完成並停響
+    if (typeof autoResolveTodosForAction === 'function') {
+        autoResolveTodosForAction(accId, [category], id);
     }
 
     renderGrid();
@@ -529,7 +534,7 @@ function updateTimeline(force = false) {
     techJobsEl.innerHTML = renderJobColumn('tech');
 }
 
-// 3. 每秒倒數、到期通知、10 分鐘冷卻結束推播與過期自動解鎖
+// 每秒倒數、到期通知、10 分鐘冷卻結束推播與過期自動解鎖
 function tickTimers() {
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
         return;
