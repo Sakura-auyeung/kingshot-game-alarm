@@ -759,7 +759,15 @@ select:disabled {
 .quick-notif-title {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
+    flex-wrap: wrap;
+}
+
+.quick-notif-title-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .quick-notif-title-icon {
@@ -768,6 +776,31 @@ select:disabled {
     object-fit: contain;
     border-radius: 6px;
     flex-shrink: 0;
+}
+
+.quick-notif-acc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px 2px 3px;
+    border-radius: 999px;
+    background: #FAF3E8;
+    border: 1.5px solid #E2CEB7;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--cocoa);
+    line-height: 1.2;
+    flex-shrink: 0;
+}
+
+.quick-notif-acc-icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid rgba(92, 61, 46, 0.2);
+    background: #FFF;
 }
 
 .quick-notif-sub {
@@ -909,6 +942,7 @@ select:disabled {
     color: var(--cocoa-light);
     font-weight: 600;
 }
+
 /* --- 士兵反推建議時間 & 等職位輕提示 --- */
 .timer-reverse-hint,
 .reverse-hint-bar {
@@ -930,6 +964,30 @@ select:disabled {
 .reverse-hint-bar {
     margin-top: 0;
     margin-bottom: 10px;
+}
+
+.reverse-hint-bar.stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+}
+
+.reverse-hint-top {
+    font-weight: 700;
+    color: #6B4423;
+}
+
+.reverse-hint-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.reverse-range-strong {
+    color: #B45309;
+    font-weight: 800;
 }
 
 .timer-reverse-hint.wait,
