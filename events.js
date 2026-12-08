@@ -1,5 +1,5 @@
 // ==========================================
-// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、無框大圖示兩層排版、MM-DD 精簡手打、Cesares 統一/分開雙模式、頂部合併顯示
+// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、無框大圖示兩層排版、MM-DD 精簡手打、Cesares 統一/分開雙模式、頂部合併顯示與合併響鬧
 // ==========================================
 
 const EVENTS_STORAGE_KEY = 'kingshot_events_alarm_v1';
@@ -811,7 +811,7 @@ function evCollectActiveEntries() {
     return entries;
 }
 
-// 頂部顯示專用：把同聯盟、同開打時間的 Cesares Fury LV1-5 合併為一粒
+// 把同聯盟、同開打時間的 Cesares Fury LV1-5 合併為一粒（頂部顯示與響鬧共用）
 function evFormatLevelList(lvs) {
     const sorted = [...new Set(lvs)].sort((a, b) => a - b);
     const parts = [];
@@ -835,16 +835,18 @@ function evBuildUpcomingDisplayItems(entries) {
 
     entries.forEach(ent => {
         if (ent.key === 'cesares') {
-            const gKey = `${ent.scope}_${ent.startDate.getTime()}_${ent.lit.join(',')}`;
+            const gKey = `${ent.scope}_cesares_${ent.startDate.getTime()}_${ent.lit.join(',')}`;
             if (cesMap.has(gKey)) {
                 const grp = cesMap.get(gKey);
                 grp.lvs.push(ent.lv);
+                grp.lvIdxs.push(ent.lvIdx);
                 grp.title = `Cesares Fury ${evFormatLevelList(grp.lvs)}`;
             } else {
                 const grp = {
                     ...ent,
                     displayId: gKey,
-                    lvs: [ent.lv]
+                    lvs: [ent.lv],
+                    lvIdxs: [ent.lvIdx]
                 };
                 cesMap.set(gKey, grp);
                 grouped.push(grp);
@@ -860,7 +862,7 @@ function evBuildUpcomingDisplayItems(entries) {
     return grouped;
 }
 
-// --- 每秒背景倒數、前 5 分 / 0 分響鬧、打完自動熄燈與跳日 ---
+// --- 每秒背景倒數、前 5 分 / 0 分合併響鬧、打完逐層自動熄燈與跳日 ---
 function tickEventAlarms() {
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) return;
 
@@ -871,45 +873,43 @@ function tickEventAlarms() {
     const entries = evCollectActiveEntries();
     const displayItems = evBuildUpcomingDisplayItems(entries);
 
+    // 1. 更新頂部倒數與合併發送通知（Cesares 同時間只彈 1 次）
     displayItems.forEach(item => {
-        const diff = item.startDate.getTime() - nowMs;
+        const startMs = item.startDate.getTime();
+        const diff = startMs - nowMs;
+
         const topCdEl = document.getElementById(`ev_top_cd_${item.displayId}`);
         if (topCdEl) {
             topCdEl.innerText = diff > 0 ? `還有 ${evFormatShortCountdown(diff)}` : '🔥 進行中';
         }
-    });
 
-    entries.forEach(ent => {
-        const startMs = ent.startDate.getTime();
-        const endMs = startMs + ent.durationMin * 60 * 1000;
-        const diff = startMs - nowMs;
-
-        const whoNames = ent.lit.map(id => evGetAccountLabel(id)).join('、');
-        const hktInfo = evFormatPartsInTz(ent.startDate, 'HKT');
+        const whoNames = item.lit.map(id => evGetAccountLabel(id)).join('、');
+        const hktInfo = evFormatPartsInTz(item.startDate, 'HKT');
         const timeHint = hktInfo ? `香港 ${hktInfo.shortDate} ${hktInfo.timeStr}` : '';
         const eventMetaPayload = {
-            scope: ent.scope,
-            key: ent.key,
-            lvIdx: ent.lvIdx ?? null,
-            slotIdx: ent.slotIdx ?? null,
-            title: ent.title,
-            groupLabel: ent.groupLabel,
-            icon: ent.icon
+            scope: item.scope,
+            key: item.key,
+            lvIdx: item.lvIdx ?? null,
+            lvIdxs: item.lvIdxs ?? null,
+            slotIdx: item.slotIdx ?? null,
+            title: item.title,
+            groupLabel: item.groupLabel,
+            icon: item.icon
         };
 
         if (diff > 0 && diff <= 5 * 60 * 1000) {
-            const preKey = `ev_${ent.id}_pre5_${startMs}`;
+            const preKey = `ev_${item.displayId}_pre5_${startMs}`;
             if (typeof triggeredEventKeys !== 'undefined' && !triggeredEventKeys.has(preKey)) {
                 triggeredEventKeys.add(preKey);
                 if (typeof pushNotificationEvent === 'function') {
                     pushNotificationEvent({
                         id: preKey,
-                        accId: ent.lit[0],
+                        accId: item.lit[0],
                         category: 'event_alarm',
-                        icon: ent.icon,
+                        icon: item.icon,
                         eventMeta: eventMetaPayload,
-                        title: `⚔️ 5分鐘後開打｜${ent.groupLabel}`,
-                        message: `【${ent.groupLabel} · ${whoNames}】5 分鐘後 ${ent.title}（${timeHint}）`,
+                        title: `⚔️ 5分鐘後開打｜${item.groupLabel}`,
+                        message: `【${item.groupLabel} · ${whoNames}】5 分鐘後 ${item.title}（${timeHint}）`,
                         timestamp: nowMs,
                         unread: false
                     }, true);
@@ -918,24 +918,30 @@ function tickEventAlarms() {
         }
 
         if (diff <= 0 && diff > -10 * 60 * 1000) {
-            const startKey = `ev_${ent.id}_start_${startMs}`;
+            const startKey = `ev_${item.displayId}_start_${startMs}`;
             if (typeof triggeredEventKeys !== 'undefined' && !triggeredEventKeys.has(startKey)) {
                 triggeredEventKeys.add(startKey);
                 if (typeof pushNotificationEvent === 'function') {
                     pushNotificationEvent({
                         id: startKey,
-                        accId: ent.lit[0],
+                        accId: item.lit[0],
                         category: 'event_alarm',
-                        icon: ent.icon,
+                        icon: item.icon,
                         eventMeta: eventMetaPayload,
-                        title: `🔥 活動開始｜${ent.groupLabel}`,
-                        message: `【${ent.groupLabel} · ${whoNames}】${ent.title} 開始了！（${timeHint}）`,
+                        title: `🔥 活動開始｜${item.groupLabel}`,
+                        message: `【${item.groupLabel} · ${whoNames}】${item.title} 開始了！（${timeHint}）`,
                         timestamp: nowMs,
                         unread: false
                     }, true);
                 }
             }
         }
+    });
+
+    // 2. 活動完場後逐項自動熄燈／跳去下一輪日期
+    entries.forEach(ent => {
+        const startMs = ent.startDate.getTime();
+        const endMs = startMs + ent.durationMin * 60 * 1000;
 
         if (nowMs >= endMs) {
             if (ent.scope === '777' || ent.scope === 'ter') {
