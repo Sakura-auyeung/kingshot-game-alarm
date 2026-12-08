@@ -290,7 +290,8 @@ function shouldDeferCooldownNotification(accId, type, now = getAccurateNow()) {
     const nowMs = now.getTime();
     const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
 
-    if (activeEnds.length === 0) {
+    // 職位只可約 24 小時內：若無進行中隊列，或隊列完結時間超過 24 小時，一律暫緩唔提
+    if (activeEnds.length === 0 || (activeEnds[0] - nowMs) > 24 * 60 * 60 * 1000) {
         return { defer: true, deferUntilMs: null };
     }
     if ((activeEnds[0] - nowMs) <= thresholdMs) {
