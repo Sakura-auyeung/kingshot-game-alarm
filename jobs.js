@@ -310,6 +310,7 @@ function buildCooldownEventPayload(accId, type, cdKey, nowMs) {
         accId,
         category: `cooldown_${type}`,
         recommendedTime: recSlot ? formatTimeHM(recSlot) : '',
+        recommendedAtMs: recSlot ? recSlot.getTime() : null,
         message: `[${accName}] ${jobLabel}冷卻已結束，推薦預約 ${recSlot ? formatTimeHM(recSlot) : '下一輪'}！`,
         timestamp: nowMs,
         unread: true
@@ -390,6 +391,9 @@ function isJobInCooldown(accId, type, now = getAccurateNow()) {
 
 function autoResolveJobCooldownTodos(accId, type) {
     clearCooldownPending(accId, type);
+    if (typeof resolveJobAlarmRing === 'function') {
+        resolveJobAlarmRing(accId, type);
+    }
     if (typeof autoResolveTodosForAction === 'function') {
         autoResolveTodosForAction(accId, [`job_${type}`, `cooldown_${type}`]);
         return;
