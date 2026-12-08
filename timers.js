@@ -2,6 +2,10 @@
 // TIMERS.JS：計時器輸入、主畫面渲染（含士兵反推與等職位提示）、時間線、冷卻暫緩與啟動
 // ==========================================
 
+function toHalfWidthDigits(str) {
+    return String(str || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+}
+
 function onTimerInputFocus(inputEl) {
     if (timerBlurUnlockHandle) {
         clearTimeout(timerBlurUnlockHandle);
@@ -16,7 +20,7 @@ function onTimerInputFocus(inputEl) {
 }
 
 function onTimerInputBlur(inputEl, accId, category, id, field) {
-    updateInputVal(accId, category, id, field, inputEl.value, false);
+    updateInputVal(accId, category, id, field, toHalfWidthDigits(inputEl.value), false);
     const item = store[accId]?.[category]?.find(it => it.id === id);
     if (item) {
         inputEl.value = (field === 'd') ? String(item.d) : formatPad(item[field]);
@@ -65,7 +69,8 @@ function deleteTimerItem(accId, category, id) {
 function updateInputVal(accId, category, id, field, val, shouldSaveNow = false) {
     const item = store[accId][category].find(it => it.id === id);
     if (!item) return;
-    let num = Math.max(0, parseInt(val, 10) || 0);
+    const halfWidth = toHalfWidthDigits(val);
+    let num = Math.max(0, parseInt(halfWidth, 10) || 0);
     if (field === 'h' && num > 23) num = 23;
     if (field === 'm' && num > 59) num = 59;
     item[field] = num;
@@ -74,7 +79,8 @@ function updateInputVal(accId, category, id, field, val, shouldSaveNow = false) 
 
 function handleTimerInput(event, inputEl, accId, category, id, field, nextIdStr) {
     isTimerInputEditing = true;
-    let clean = inputEl.value.replace(/\D/g, '').slice(0, 2);
+    const halfWidth = toHalfWidthDigits(inputEl.value);
+    let clean = halfWidth.replace(/\D/g, '').slice(0, 2);
     if (field === 'h' && Number(clean) > 23) clean = '23';
     if (field === 'm' && Number(clean) > 59) clean = '59';
     if (inputEl.value !== clean) {
@@ -524,7 +530,8 @@ function updateTimeline(force = false) {
             const isLocked = !!jConf || inCooldown;
             const conflicts = jDate ? findSameJobCrossAccountConflicts(acc.id, type, jDate) : [];
             const hasConflict = conflicts.length > 0;
-            const dueBorderClass = jDate ? getDueBorderClass(jDate) : '';
+            const isFutureOrCooldown = !!(jDate && !isNaN(jDate.getTime()) && (jDate.getTime() > now.getTime() || inCooldown));
+            const dueBorderClass = isFutureOrCooldown ? getDueBorderClass(jDate) : '';
 
             let metaText = '尚未預約';
             if (jDate && !isNaN(jDate.getTime())) {
@@ -671,8 +678,7 @@ function tickTimers() {
                 frontCdEl.innerText = formatJobCountdownShort(diff);
             }
 
-            // T+0 職位時間已到：只有當該類別至少有一條列隊空閒（未開始或已完結）先響鬧，
-            // 若全部列隊仲倒數緊未完（例如士兵未練完），唔會提早彈「直接開新一輪」通知
+            // T+0 職位時間已到：只有當該類別至少有一條列隊空閒（未開始或已完結）先響鬧
             if (job.conf && diff <= 0 && diff > -10 * 60 * 1000) {
                 const jKey = `job_${acc.id}_${job.type}_${jobMs}`;
                 if (!triggeredEventKeys.has(jKey)) {
