@@ -1,15 +1,43 @@
 // ==========================================
-// NOTIFICATIONS.JS：鈴聲提示、輕提示與靜音桌面通知（T+0 職位唔入待辦、防覆蓋進行中隊列、士兵反推、自動銷案）
+// NOTIFICATIONS.JS：鈴聲提示、輕提示與靜音桌面通知（T+0 職位持久響鬧、圖2風格推薦時段、防覆蓋進行中隊列、士兵反推、自動銷案）
 // ==========================================
 let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
 let quickEventModalTz = 'UTC';
+const activeJobAlarmRings = new Map();
 
 function isNonTodoCategory(category) {
     return category === 'event_alarm' ||
         category === 'job_soldier' ||
         category === 'job_tech' ||
         category === 'wait_job';
+}
+
+function getJobRingKey(accId, jType) {
+    return `${accId}_${jType}`;
+}
+
+function registerJobAlarmRing(accId, jType, durationMs = 10 * 60 * 1000) {
+    if (!accId || !jType) return;
+    activeJobAlarmRings.set(getJobRingKey(accId, jType), getAccurateNow().getTime() + durationMs);
+}
+
+function resolveJobAlarmRing(accId, jType) {
+    if (!accId || !jType) return;
+    const deleted = activeJobAlarmRings.delete(getJobRingKey(accId, jType));
+    if (deleted && !hasActiveRingingReason()) {
+        stopRinging();
+    }
+}
+
+function hasActiveRingingReason() {
+    const unreadCount = notifHistory.filter(n => n.unread).length;
+    const hasOpenPopup = Array.isArray(activeSystemNotifications) && activeSystemNotifications.length > 0;
+    const nowMs = getAccurateNow().getTime();
+    for (const [key, expMs] of activeJobAlarmRings.entries()) {
+        if (expMs <= nowMs) activeJobAlarmRings.delete(key);
+    }
+    return unreadCount > 0 || hasOpenPopup || activeJobAlarmRings.size > 0;
 }
 
 function resolveNotifIconUrl(iconPath) {
@@ -25,6 +53,58 @@ function getQuickAccAvatarHtml(accId) {
     const fallback = typeof getBearFaceFile === 'function' ? getBearFaceFile(accId) : './assets/chara_face_1-1.png';
     const avSrc = (typeof profiles !== 'undefined' && profiles[accId]?.avatar) ? profiles[accId].avatar : fallback;
     return `<img class="quick-notif-acc-icon" src="${escapeAttr(avSrc)}" alt="" onerror="this.src='${escapeAttr(fallback)}'">`;
+}
+
+function getQuickAccChipHtml(accId, accName) {
+    const fallback = typeof getBearFaceFile === 'function' ? getBearFaceFile(accId) : './assets/chara_face_1-1.png';
+    const hasCustomAvatar = !!(typeof profiles !== 'undefined' && profiles[accId]?.avatar);
+    const avSrc = hasCustomAvatar ? profiles[accId].avatar : fallback;
+    const subBadgeHtml = hasCustomAvatar
+        ? `<img class="quick-notif-acc-subbadge" src="${escapeAttr(fallback)}" alt="">`
+        : '';
+
+    return `
+        <span class="quick-notif-acc-chip acc-${escapeAttr(accId)}">
+            <span class="quick-notif-acc-avatar-wrap">
+                <img class="quick-notif-acc-icon" src="${escapeAttr(avSrc)}" alt="" onerror="this.src='${escapeAttr(fallback)}'">
+                ${subBadgeHtml}
+            </span>
+            <span class="quick-notif-acc-name">${escapeAttr(accName)}</span>
+        </span>
+    `;
+}
+
+function resolveRecommendedSlotDate(accId, jType, eventObj) {
+    const jCat = jType === 'soldier' ? 'soldiers' : 'tech';
+    if (typeof getLatestActiveCategoryEndDate === 'function' && typeof getRecommendedJobSlotFromDate === 'function') {
+        const latestEnd = getLatestActiveCategoryEndDate(accId, jCat);
+        const latestSlot = latestEnd ? getRecommendedJobSlotFromDate(latestEnd) : null;
+        if (latestSlot && !isNaN(latestSlot.getTime())) return latestSlot;
+    }
+    if (eventObj && eventObj.recommendedAtMs) {
+        const d = new Date(Number(eventObj.recommendedAtMs));
+        if (!isNaN(d.getTime()) && d.getTime() > getAccurateNow().getTime()) return d;
+    }
+    if (eventObj && eventObj.recommendedTime && typeof parseJobSlotTimeToDate === 'function') {
+        const d = parseJobSlotTimeToDate(eventObj.recommendedTime);
+        if (d && !isNaN(d.getTime())) return d;
+    }
+    return null;
+}
+
+function formatDayDateTimeHighlightHtml(slotDate, fallbackHM = '') {
+    if (slotDate && !isNaN(slotDate.getTime())) {
+        const dayTag = typeof getDayTagHtml === 'function' ? getDayTagHtml(slotDate) : '';
+        const md = typeof formatMonthDayOnly === 'function'
+            ? formatMonthDayOnly(slotDate)
+            : `${formatPad(slotDate.getMonth() + 1)}/${formatPad(slotDate.getDate())}`;
+        const hm = typeof formatTimeHM === 'function' ? formatTimeHM(slotDate) : fallbackHM;
+        return `<span class="rec-slot-badge">${dayTag}<span class="rec-slot-date">${md}</span><span class="rec-slot-time-hl">${hm}</span></span>`;
+    }
+    if (fallbackHM) {
+        return `<span class="rec-slot-badge"><span class="rec-slot-time-hl">${escapeAttr(fallbackHM)}</span></span>`;
+    }
+    return `<span class="rec-slot-empty">尚未有進行中隊列，請自行選擇時段</span>`;
 }
 
 async function ensureAudioContextUnlocked() {
@@ -74,9 +154,7 @@ function startRinging() {
     playSingleChime();
     if (ringInterval) return;
     ringInterval = setInterval(() => {
-        const unreadCount = notifHistory.filter(n => n.unread).length;
-        const hasOpenPopup = Array.isArray(activeSystemNotifications) && activeSystemNotifications.length > 0;
-        if (unreadCount > 0 || hasOpenPopup) {
+        if (hasActiveRingingReason()) {
             playSingleChime();
         } else {
             stopRinging();
@@ -145,7 +223,7 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
             n.onclose = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
-                if (notifHistory.filter(item => item.unread).length === 0 && activeSystemNotifications.length === 0) {
+                if (!hasActiveRingingReason()) {
                     stopRinging();
                 }
             };
@@ -153,6 +231,11 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
             n.onclick = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
+                if (notifPayload && (notifPayload.category === 'job_soldier' || notifPayload.category === 'job_tech')) {
+                    const pAcc = notifPayload.accId || inferAccIdFromMessage(notifPayload.message);
+                    const jType = notifPayload.category === 'job_soldier' ? 'soldier' : 'tech';
+                    activeJobAlarmRings.delete(getJobRingKey(pAcc, jType));
+                }
                 stopRinging();
                 try { window.focus(); } catch (e) {}
                 n.close();
@@ -242,7 +325,7 @@ function initNotifCloudSync() {
             localStorage.setItem(NOTIF_HISTORY_KEY, json);
         } catch (e) {}
         renderBellUI(false);
-        if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) {
+        if (!hasActiveRingingReason()) {
             stopRinging();
         }
     });
@@ -255,6 +338,11 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
     if (isNonTodoCategory(eventObj.category)) {
         if (shouldAlert) {
             const isGentle = !!eventObj.gentle || eventObj.category === 'wait_job';
+            if (eventObj.category === 'job_soldier' || eventObj.category === 'job_tech') {
+                const pAcc = eventObj.accId || inferAccIdFromMessage(eventObj.message);
+                const jType = eventObj.category === 'job_soldier' ? 'soldier' : 'tech';
+                registerJobAlarmRing(pAcc, jType);
+            }
             if (isGentle) {
                 playSingleChime();
             } else {
@@ -274,6 +362,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
         category: eventObj.category || 'soldiers',
         itemId: eventObj.itemId ?? null,
         recommendedTime: eventObj.recommendedTime || '',
+        recommendedAtMs: eventObj.recommendedAtMs || null,
         icon: eventObj.icon || '',
         message: eventObj.message,
         timestamp: eventObj.timestamp || getAccurateNow().getTime(),
@@ -294,6 +383,14 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
 // 開新計時或確認職位時，自動幫對應項目銷案（標記已完成）
 function autoResolveTodosForAction(accId, categories, itemId = null) {
     const catList = Array.isArray(categories) ? categories : [categories];
+
+    if (catList.includes('soldiers') || catList.includes('job_soldier')) {
+        activeJobAlarmRings.delete(getJobRingKey(accId, 'soldier'));
+    }
+    if (catList.includes('tech') || catList.includes('job_tech')) {
+        activeJobAlarmRings.delete(getJobRingKey(accId, 'tech'));
+    }
+
     let changed = false;
 
     notifHistory.forEach(n => {
@@ -311,9 +408,9 @@ function autoResolveTodosForAction(accId, categories, itemId = null) {
     if (changed) {
         saveNotifHistory(false);
         renderBellUI(true);
-        if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) {
-            stopRinging();
-        }
+    }
+    if (!hasActiveRingingReason()) {
+        stopRinging();
     }
 }
 
@@ -338,19 +435,21 @@ function toggleTodoDone(notifId) {
     item.unread = !item.unread;
     saveNotifHistory(false);
     renderBellUI(true);
-    if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) stopRinging();
+    if (!hasActiveRingingReason()) stopRinging();
 }
 
 function markAllNotifsRead() {
     notifHistory.forEach(n => { n.unread = false; });
+    activeJobAlarmRings.clear();
     saveNotifHistory(false);
     renderBellUI(true);
-    if (activeSystemNotifications.length === 0) stopRinging();
+    if (!hasActiveRingingReason()) stopRinging();
 }
 
 function clearAllNotifs() {
     notifHistory = notifHistory.filter(n => n.unread);
-    saveNotifHistory(true);
+    saveNotifHistory(false);
+    renderBellUI(true);
 }
 
 function formatRelativeAgo(timestampMs) {
@@ -511,7 +610,7 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
 
     saveNotifHistory(false);
     renderBellUI(true);
-    if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) stopRinging();
+    if (!hasActiveRingingReason()) stopRinging();
 
     return { started: true, resolvedCooldownEvent };
 }
@@ -607,7 +706,7 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
 
         saveNotifHistory(false);
         renderBellUI(true);
-        if (notifHistory.filter(n => n.unread).length === 0 && activeSystemNotifications.length === 0) stopRinging();
+        if (!hasActiveRingingReason()) stopRinging();
     };
 
     if (typeof setJobTime === 'function') {
@@ -626,6 +725,11 @@ function submitTodoJobConfirm(idx, notifId, accId, jType) {
 
 // --- 點擊 Windows 桌面通知後彈出快速手打視窗 ---
 function closeQuickNotifModal() {
+    if (activeQuickNotifPayload && (activeQuickNotifPayload.category === 'job_soldier' || activeQuickNotifPayload.category === 'job_tech')) {
+        const accId = activeQuickNotifPayload.accId || inferAccIdFromMessage(activeQuickNotifPayload.message);
+        const jType = activeQuickNotifPayload.category === 'job_soldier' ? 'soldier' : 'tech';
+        resolveJobAlarmRing(accId, jType);
+    }
     const modal = document.getElementById('quickNotifModal');
     if (modal) modal.classList.remove('open');
     activeQuickNotifPayload = null;
@@ -850,31 +954,39 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         return;
     }
 
-    // 類型 2：T+10 冷卻結束通知（快速選時段確認預約）
+    // 類型 2：T+10 冷卻結束通知（圖 2 風格日曆／時間高亮 + 緊湊下拉）
     if (cat === 'cooldown_soldier' || cat === 'cooldown_tech') {
         const jType = cat.includes('soldier') ? 'soldier' : 'tech';
-        const jCat = jType === 'soldier' ? 'soldiers' : 'tech';
         const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
+        const dateKey = jType === 'soldier' ? 'soldierJobDate' : 'techJobDate';
         const jobLabel = jType === 'soldier' ? '士兵職位' : '科技職位';
 
-        const currentJobTime = store[accId] ? store[accId][timeKey] : '';
-        let liveRecTime = '';
-        if (typeof getLatestActiveCategoryEndDate === 'function' && typeof getRecommendedJobSlotFromDate === 'function') {
-            const latestEnd = getLatestActiveCategoryEndDate(accId, jCat);
-            const latestSlot = latestEnd ? getRecommendedJobSlotFromDate(latestEnd) : null;
-            if (latestSlot) liveRecTime = formatTimeHM(latestSlot);
-        }
-        const selectedTime = currentJobTime || liveRecTime || eventObj.recommendedTime || '';
+        const currentJobDate = store[accId] ? store[accId][dateKey] : null;
+        const hasFutureCurrentJob = !!(currentJobDate && !isNaN(currentJobDate.getTime()) && currentJobDate.getTime() > getAccurateNow().getTime());
+        const currentJobTime = hasFutureCurrentJob && store[accId] ? store[accId][timeKey] : '';
+
+        const recSlotDate = resolveRecommendedSlotDate(accId, jType, eventObj);
+        const liveRecTime = recSlotDate ? formatTimeHM(recSlotDate) : (eventObj.recommendedTime || '');
+        const selectedTime = currentJobTime || liveRecTime || '';
+
         const optionsHtml = typeof generateJobOptions === 'function'
             ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
             : `<option value="">選擇時段</option>`;
 
-        titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ 預約 ${jobLabel}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
-        subEl.innerText = customSubTitle || eventObj.message || '選擇下一輪職位時段後按確認';
+        const recHighlightHtml = formatDayDateTimeHighlightHtml(recSlotDate, liveRecTime);
+
+        titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ 預約 ${jobLabel}</span>${getQuickAccChipHtml(accId, accName)}`;
+        subEl.innerText = customSubTitle
+            ? String(customSubTitle).replace(/\s*推薦預約.*$/, '').trim() || `${jobLabel}冷卻已結束，推薦預約：`
+            : `${jobLabel}冷卻已結束，推薦預約：`;
         bodyEl.innerHTML = `
-            <div class="quick-timer-card">
+            <div class="quick-timer-card quick-cooldown-card">
+                <div class="quick-rec-banner">
+                    <span class="quick-rec-label">🎯 推薦時段</span>
+                    ${recHighlightHtml}
+                </div>
                 <div class="quick-event-row">
-                    <select class="quick-event-select" id="quick_job_sel"
+                    <select class="quick-event-select quick-job-select" id="quick_job_sel"
                         onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
                         ${optionsHtml}
                     </select>
@@ -964,10 +1076,10 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     }
 
     if (isJobStart) {
-        titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
+        titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}</span>${getQuickAccChipHtml(accId, accName)}`;
         subEl.innerText = customSubTitle || (hasIdleSlot ? 'Buff 生效中！輸入倒數時間，按 Enter 即開新一輪' : '目前仍有隊列倒數中，系統已為你保留原計時');
     } else {
-        titleEl.innerHTML = `<span class="quick-notif-title-text">${catLabels[timerCat] || '⏱️ 計時器'}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
+        titleEl.innerHTML = `<span class="quick-notif-title-text">${catLabels[timerCat] || '⏱️ 計時器'}</span>${getQuickAccChipHtml(accId, accName)}`;
         subEl.innerText = customSubTitle || '輸入倒數時間，按 Enter 即開始並完成待辦';
     }
 
@@ -1128,7 +1240,7 @@ function saveQuickNotifModal() {
         setTimeout(() => {
             openQuickNotifModal(
                 res.resolvedCooldownEvent,
-                `✅ 已開新一輪！推薦預約 ${res.resolvedCooldownEvent.recommendedTime || '以下時段'}`
+                `✅ 已開新一輪！推薦預約`
             );
         }, 80);
     }
@@ -1180,7 +1292,7 @@ function renderBellUI(forceRebuild = false) {
         const leadingIconHtml = item.icon
             ? `<img class="todo-event-icon" src="${escapeAttr(item.icon)}" alt="">`
             : `<span class="todo-big-emoji">${bigEmoji}</span>`;
-        const cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️|🏆)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+        let cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️|🏆)\s*/g, ' ').replace(/\s+/g, ' ').trim();
         let renewControlHtml = '';
 
         if (item.unread && accId && ['soldiers', 'tech', 'master', 'sunlight'].includes(item.category)) {
@@ -1262,23 +1374,30 @@ function renderBellUI(forceRebuild = false) {
             `;
         } else if (item.unread && accId && (item.category === 'cooldown_soldier' || item.category === 'cooldown_tech')) {
             const jType = item.category === 'cooldown_soldier' ? 'soldier' : 'tech';
-            const cat = jType === 'soldier' ? 'soldiers' : 'tech';
             const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
+            const dateKey = jType === 'soldier' ? 'soldierJobDate' : 'techJobDate';
+            const jobLabel = jType === 'soldier' ? '士兵職位' : '科技職位';
 
-            const currentJobTime = store[accId] ? store[accId][timeKey] : '';
-            let liveRecTime = '';
-            if (typeof getLatestActiveCategoryEndDate === 'function' && typeof getRecommendedJobSlotFromDate === 'function') {
-                const latestEnd = getLatestActiveCategoryEndDate(accId, cat);
-                const latestSlot = latestEnd ? getRecommendedJobSlotFromDate(latestEnd) : null;
-                if (latestSlot) liveRecTime = formatTimeHM(latestSlot);
-            }
+            const currentJobDate = store[accId] ? store[accId][dateKey] : null;
+            const hasFutureCurrentJob = !!(currentJobDate && !isNaN(currentJobDate.getTime()) && currentJobDate.getTime() > now.getTime());
+            const currentJobTime = hasFutureCurrentJob && store[accId] ? store[accId][timeKey] : '';
 
-            const selectedTime = currentJobTime || liveRecTime || item.recommendedTime || '';
+            const recSlotDate = resolveRecommendedSlotDate(accId, jType, item);
+            const liveRecTime = recSlotDate ? formatTimeHM(recSlotDate) : (item.recommendedTime || '');
+            const selectedTime = currentJobTime || liveRecTime || '';
+
             const optionsHtml = typeof generateJobOptions === 'function'
                 ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
                 : `<option value="">選擇時段</option>`;
+
+            const recBadgeHtml = formatDayDateTimeHighlightHtml(recSlotDate, liveRecTime);
+            cleanMessage = `[${getDisplayAccountName(accId)}] ${jobLabel}冷卻已結束`;
+
             renewControlHtml = `
                 <div class="todo-renew-box" id="todo_box_${idx}">
+                    <div class="todo-rec-row">
+                        <span style="font-weight:700;">🎯 推薦：</span>${recBadgeHtml}
+                    </div>
                     <div class="todo-renew-row">
                         <span style="font-weight:700;">預約時段：</span>
                         <select class="todo-time-select" id="todo_job_sel_${idx}"
