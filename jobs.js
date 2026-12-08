@@ -418,6 +418,8 @@ function autoResolveJobCooldownTodos(accId, type) {
 
 function findSameJobCrossAccountConflicts(accId, type, targetDate) {
     if (!targetDate || isNaN(targetDate.getTime())) return [];
+    const now = getAccurateNow();
+    const nowMs = now.getTime();
     const targetMs = targetDate.getTime();
     const conflicts = [];
 
@@ -429,6 +431,10 @@ function findSameJobCrossAccountConflicts(accId, type, targetDate) {
         const otherDate = type === 'soldier' ? otherStore.soldierJobDate : otherStore.techJobDate;
         const otherConf = type === 'soldier' ? !!otherStore.soldierJobConfirmed : !!otherStore.techJobConfirmed;
         if (!otherDate || isNaN(otherDate.getTime())) return;
+
+        if (otherDate.getTime() <= nowMs && !isJobInCooldown(otherAcc.id, type, now)) {
+            return;
+        }
 
         if (Math.abs(otherDate.getTime() - targetMs) < 20 * 60 * 1000) {
             conflicts.push({
@@ -653,7 +659,8 @@ function toggleJobConfirm(accId, type) {
         alert('請先選擇職位預約時間！');
         return;
     }
-    if (isJobInCooldown(accId, type, getAccurateNow())) {
+    const now = getAccurateNow();
+    if (isJobInCooldown(accId, type, now)) {
         alert('同一職位目前仍在 10 分鐘冷卻中，冷卻結束後才能重新申請！');
         return;
     }
@@ -671,6 +678,11 @@ function toggleJobConfirm(accId, type) {
         if (typeof updateTimeline === 'function') updateTimeline(true);
         if (typeof renderBellUI === 'function') renderBellUI(false);
         saveState();
+        return;
+    }
+
+    if (jDate.getTime() <= now.getTime()) {
+        alert('此預約時段已過期解鎖，請先選擇新的未來時段！');
         return;
     }
 
@@ -728,13 +740,13 @@ function handleConflictPillClick(accId, type) {
     });
 }
 
+// 過期只解除鎖定並保留原本時段顯示「已解鎖」，不再自動改寫成下一輪時段
 function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
     const nowMs = now.getTime();
     let changed = false;
 
     accounts.forEach(acc => {
         ['soldier', 'tech'].forEach(type => {
-            const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
             const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
             const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
             const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
@@ -747,20 +759,14 @@ function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
             const isExpired = jConf ? (elapsedMs >= 10 * 60 * 1000) : (elapsedMs > 0);
 
             if (isExpired) {
-                store[acc.id][confKey] = false;
-                store[acc.id][manualKey] = false;
-
-                const cat = type === 'soldier' ? 'soldiers' : 'tech';
-                const activeEndDate = getLatestActiveCategoryEndDate(acc.id, cat);
-                if (activeEndDate) {
-                    const slot = getRecommendedJobSlotFromDate(activeEndDate);
-                    store[acc.id][dateKey] = slot;
-                    store[acc.id][timeKey] = slot ? formatTimeHM(slot) : '';
-                } else {
-                    store[acc.id][dateKey] = null;
-                    store[acc.id][timeKey] = '';
+                if (store[acc.id][confKey]) {
+                    store[acc.id][confKey] = false;
+                    changed = true;
                 }
-                changed = true;
+                if (store[acc.id][manualKey]) {
+                    store[acc.id][manualKey] = false;
+                    changed = true;
+                }
             }
         });
     });
@@ -858,9 +864,9 @@ function renderJobSummaryBox(accId) {
         let hintConflictClass = '';
 
         if (jDate && !isNaN(jDate.getTime())) {
-            dueBorderClass = getDueBorderClass(jDate);
-            dateBadgeText = `${getDayTagHtml(jDate)}${formatMonthDayOnly(jDate)}`;
             const diffMs = jDate.getTime() - now.getTime();
+            dueBorderClass = (diffMs > 0 || inCooldown) ? getDueBorderClass(jDate) : '';
+            dateBadgeText = `${getDayTagHtml(jDate)}${formatMonthDayOnly(jDate)}`;
             const hasQueueHints = getActiveJobQueueHints(accId, type).length > 0;
 
             if (inCooldown) {
