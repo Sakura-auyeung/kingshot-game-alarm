@@ -128,8 +128,10 @@ let audioCtx = null;
 let ringInterval = null;
 let activeSystemNotifications = [];
 let isInitialLoadDone = false;
+let isFirebaseConnected = false;
 let serverTimeOffsetMs = 0;
 let cloudSyncHoldUntil = 0;
+let lastProtectionCheckWallMs = Date.now();
 
 let splashStartTime = 0;
 let isFirebaseFirstLoaded = false;
@@ -137,17 +139,36 @@ let isSplashHidden = false;
 let hasAutoSyncedProfilesOnLoad = false;
 let autoSyncPollTimer = null;
 
-// 判斷目前是否處於「等待雲端同步」保護期（防止舊快取搶先結算或回寫覆蓋雲端）
+// 判斷目前是否處於「等待雲端同步」保護期（防止舊快取／休眠醒來搶先結算或回寫覆蓋雲端）
 function isCloudSyncProtected() {
     if (!hasFirebase || !dbRef) return false;
+
+    const nowWall = Date.now();
+    if (nowWall - lastProtectionCheckWallMs > 15000) {
+        holdCloudSyncBriefly(4000);
+    }
+    lastProtectionCheckWallMs = nowWall;
+
     if (!isInitialLoadDone) return true;
-    return Date.now() < cloudSyncHoldUntil;
+    if (!isFirebaseConnected) return true;
+    return nowWall < cloudSyncHoldUntil;
 }
 
-function holdCloudSyncBriefly(ms = 3000) {
+function holdCloudSyncBriefly(ms = 3500) {
     if (!hasFirebase || !dbRef) return;
-    cloudSyncHoldUntil = Math.max(cloudSyncHoldUntil, Date.now() + ms);
+    const nowWall = Date.now();
+    lastProtectionCheckWallMs = nowWall;
+    cloudSyncHoldUntil = Math.max(cloudSyncHoldUntil, nowWall + ms);
 }
+
+// 裝置休眠喚醒、切換分頁回來或網路恢復時立即上鎖等待雲端資料同步
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        holdCloudSyncBriefly(3500);
+    }
+});
+window.addEventListener('focus', () => holdCloudSyncBriefly(2500));
+window.addEventListener('online', () => holdCloudSyncBriefly(4000));
 
 // 3. 載入動畫 & 伺服器時間校準
 function startSplashLoader() {
@@ -200,8 +221,17 @@ function setupAutoTimeSync() {
         });
 
         db.ref(".info/connected").on("value", (snap) => {
-            if (snap.val() === true) {
-                holdCloudSyncBriefly(3000);
+            isFirebaseConnected = (snap.val() === true);
+            const syncBadge = document.getElementById('syncBadge');
+            if (isFirebaseConnected) {
+                holdCloudSyncBriefly(3500);
+                if (isInitialLoadDone && syncBadge) {
+                    syncBadge.className = 'sync-badge connected';
+                    syncBadge.innerText = '🟢 雲端已同步';
+                }
+            } else if (isInitialLoadDone && syncBadge) {
+                syncBadge.className = 'sync-badge error';
+                syncBadge.innerText = '🟠 雲端斷線重連中';
             }
         });
     } catch (e) {
@@ -287,7 +317,10 @@ function getDisplayAccountName(accId) {
 }
 
 function escapeAttr(str) {
-    return String(str).replace(/'/g, "\\'").replace(/"/g, "&quot;");
+    return String(str)
+        .replace(/\\/g, "\\\\")
+        .replace(/'/g, "\\'")
+        .replace(/"/g, "&quot;");
 }
 
 // 5. 由 kingshot.net 帳號資料同步主頁 3 欄（優先以 playerId 對應，其次比對角色名）
@@ -428,19 +461,25 @@ async function saveProfileEditModal() {
         return;
     }
 
+    const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+    const prevName = current.name || current.queryName || '';
+
     current.queryName = newName;
     current.name = newName;
     current.queryAlliance = newAlliance;
     current.alliance = newAlliance;
 
-    // 若輸入名稱可對應 kingshot.net 已同步帳號，立即切換並套用其資料
+    // 若輸入名稱可對應 kingshot.net 已同步帳號，立即切換；若換了未知新名則清空舊 playerId 免被覆蓋回去
     if (typeof gcState !== 'undefined' && Array.isArray(gcState.accounts)) {
-        const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
         const found = gcState.accounts.find(a => norm(a.name) === norm(newName));
         if (found) {
             current.playerId = String(found.playerId);
             syncProfilesFromKingshotAccounts([found], false);
+        } else if (norm(newName) !== norm(prevName)) {
+            current.playerId = '';
         }
+    } else if (norm(newName) !== norm(prevName)) {
+        current.playerId = '';
     }
 
     closeProfileEditModal();
@@ -456,9 +495,10 @@ async function saveProfileEditModal() {
 
 // 6. Firebase 與本地儲存資料序列化
 function serializeStore(customTimestamp = null) {
+    const accurateNowMs = getAccurateNow().getTime();
     const stamp = typeof customTimestamp === 'number'
         ? customTimestamp
-        : Math.max(Date.now(), latestStateUpdatedAt + 1);
+        : Math.max(accurateNowMs, latestStateUpdatedAt + 1);
 
     const out = {
         showSunlightEvent: showSunlightEvent,
@@ -497,12 +537,17 @@ function applySerializedData(data) {
     }
     if (data.resources && typeof resourcesStore !== 'undefined') {
         accounts.forEach(acc => {
-            if (data.resources[acc.id]) {
-                resourcesStore[acc.id] = {
-                    ...resourcesStore[acc.id],
-                    ...data.resources[acc.id]
-                };
-            }
+            const incomingAccRes = data.resources[acc.id];
+            if (!incomingAccRes || typeof incomingAccRes !== 'object') return;
+            if (!resourcesStore[acc.id]) resourcesStore[acc.id] = {};
+            ['bread', 'wood', 'stone', 'iron'].forEach(resKey => {
+                if (incomingAccRes[resKey] && typeof incomingAccRes[resKey] === 'object') {
+                    resourcesStore[acc.id][resKey] = {
+                        val: incomingAccRes[resKey].val !== undefined ? String(incomingAccRes[resKey].val) : '',
+                        unit: incomingAccRes[resKey].unit || 'M'
+                    };
+                }
+            });
         });
     }
     if (data.mobilization && typeof applyMobilizationSerialized === 'function') {
@@ -558,6 +603,7 @@ function saveState(isUserAction = true) {
 
     if (isUserAction) {
         cloudSyncHoldUntil = 0;
+        lastProtectionCheckWallMs = Date.now();
     }
 
     const payload = serializeStore();
@@ -615,26 +661,56 @@ function setupFirebaseListeners() {
 
     dbRef.on("value", (snap) => {
         const val = snap.val();
+        const activeEl = document.activeElement;
+        const isTypingResource = activeEl && activeEl.classList && activeEl.classList.contains('res-num-input');
+        const isTypingMob = activeEl && activeEl.classList && activeEl.classList.contains('mob-march-input');
+        const isTypingTimer = isTimerInputEditing || (activeEl && activeEl.classList && activeEl.classList.contains('time-input'));
+
+        // 若正輸入中，暫存目前輸入格的值免被即時快照回寫
+        let savedResDraft = null;
+        if (isTypingResource && activeEl.id) {
+            const m = activeEl.id.match(/^res_in_([hzp])_(.+)$/);
+            if (m && typeof resourcesStore !== 'undefined' && resourcesStore[m[1]] && resourcesStore[m[1]][m[2]]) {
+                savedResDraft = { accId: m[1], key: m[2], val: resourcesStore[m[1]][m[2]].val };
+            }
+        }
+        let savedMobDraft = null;
+        if (isTypingMob && activeEl.id) {
+            const m = activeEl.id.match(/^mob_in_([hzp])_(\d+)$/);
+            if (m && typeof mobByAccount !== 'undefined' && mobByAccount[m[1]] && mobByAccount[m[1]].marches && mobByAccount[m[1]].marches[Number(m[2])]) {
+                savedMobDraft = { accId: m[1], idx: Number(m[2]), rawK: mobByAccount[m[1]].marches[Number(m[2])].rawK };
+            }
+        }
+
         if (val) {
             if (isInitialLoadDone && typeof val.updatedAt === 'number' && latestStateUpdatedAt > 0 && val.updatedAt < latestStateUpdatedAt) {
                 console.warn("已攔截較舊的雲端快照，防止覆蓋最新計時");
                 return;
             }
+            // 首次載入以雲端 updatedAt 為基準，避免本地快取殘留過大時間戳
+            if (!isInitialLoadDone && typeof val.updatedAt === 'number') {
+                latestStateUpdatedAt = val.updatedAt;
+            }
             applySerializedData(val);
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(val)); } catch (e) {}
         }
+
+        if (savedResDraft && typeof resourcesStore !== 'undefined' && resourcesStore[savedResDraft.accId] && resourcesStore[savedResDraft.accId][savedResDraft.key]) {
+            resourcesStore[savedResDraft.accId][savedResDraft.key].val = savedResDraft.val;
+        }
+        if (savedMobDraft && typeof mobByAccount !== 'undefined' && mobByAccount[savedMobDraft.accId] && mobByAccount[savedMobDraft.accId].marches && mobByAccount[savedMobDraft.accId].marches[savedMobDraft.idx]) {
+            mobByAccount[savedMobDraft.accId].marches[savedMobDraft.idx].rawK = savedMobDraft.rawK;
+        }
+
         isInitialLoadDone = true;
+        isFirebaseConnected = true;
         cloudSyncHoldUntil = 0;
+        lastProtectionCheckWallMs = Date.now();
 
         if (syncBadge) {
             syncBadge.className = 'sync-badge connected';
             syncBadge.innerText = '🟢 雲端已同步';
         }
-
-        const activeEl = document.activeElement;
-        const isTypingResource = activeEl && activeEl.classList && activeEl.classList.contains('res-num-input');
-        const isTypingMob = activeEl && activeEl.classList && activeEl.classList.contains('mob-march-input');
-        const isTypingTimer = isTimerInputEditing || (activeEl && activeEl.classList && activeEl.classList.contains('time-input'));
 
         if (!isTypingTimer && typeof renderGrid === 'function') {
             renderGrid();
