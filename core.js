@@ -1,929 +1,687 @@
 // ==========================================
-// TIMERS.JS：計時器輸入、主畫面渲染（含士兵反推與等職位提示）、時間線、冷卻暫緩與啟動
+// CORE.JS：Firebase 設定、全域狀態、格式化工具、角色同步與資料庫讀寫
 // ==========================================
 
-function onTimerInputFocus(inputEl) {
-    if (timerBlurUnlockHandle) {
-        clearTimeout(timerBlurUnlockHandle);
-        timerBlurUnlockHandle = null;
+// 1. Firebase 雲端即時資料庫設定
+const firebaseConfig = {
+    apiKey: "AIzaSyDjQS9NNkUwZ8bTeNb75WFp3at2jjKzWac",
+    authDomain: "kingshot-game-alarm.firebaseapp.com",
+    databaseURL: "https://kingshot-game-alarm-default-rtdb.firebaseio.com",
+    projectId: "kingshot-game-alarm",
+    storageBucket: "kingshot-game-alarm.firebasestorage.app",
+    messagingSenderId: "935740408911",
+    appId: "1:935740408911:web:ca2acd5a82822be227d63a"
+};
+
+let db = null;
+let dbRef = null;
+let profileDbRef = null;
+let hasFirebase = false;
+
+try {
+    if (typeof firebase !== 'undefined' && firebase.initializeApp) {
+        firebase.initializeApp(firebaseConfig);
+        db = firebase.database();
+        dbRef = db.ref("alarm_state_v1");
+        profileDbRef = db.ref("account_profiles_v1");
+        hasFirebase = true;
     }
-    isTimerInputEditing = true;
-    requestAnimationFrame(() => {
-        if (document.activeElement === inputEl) {
-            inputEl.select();
-        }
-    });
+} catch (e) {
+    console.warn("Firebase 初始化略過，改用本地儲存模式", e);
 }
 
-function onTimerInputBlur(inputEl, accId, category, id, field) {
-    updateInputVal(accId, category, id, field, inputEl.value, false);
-    const item = store[accId]?.[category]?.find(it => it.id === id);
-    if (item) {
-        inputEl.value = (field === 'd') ? String(item.d) : formatPad(item[field]);
+// 2. 全域常數與狀態變數
+const STORAGE_KEY = "multi_account_alarm_local_backup";
+const PROFILE_STORAGE_KEY = "multi_account_profiles_backup";
+const NOTIF_HISTORY_KEY = "multi_account_notif_history_v2";
+const ORIGINAL_TITLE = "多帳戶鬧鐘與職位助手";
+const KVK_SITE_PASSWORD = "K1177-uaU9_hnlqA3Uc6MJEHhpn17AQA";
+
+const accounts = [
+    { id: 'h', name: 'h', isMain: false, faceFile: 'chara_face_2-1.png' },
+    { id: 'z', name: 'z', isMain: true, faceFile: 'chara_face_1-1.png' },
+    { id: 'p', name: 'p', isMain: false, faceFile: 'chara_face_4-1.png' }
+];
+
+function getBearFaceFile(accId) {
+    const acc = accounts.find(a => a.id === accId);
+    return acc ? `./assets/${acc.faceFile}` : './assets/chara_face_1-1.png';
+}
+
+let profiles = {
+    h: {
+        playerId: '220726476',
+        queryName: 'Howard',
+        queryAlliance: '777',
+        name: 'Howard',
+        alliance: '777',
+        levelLabel: 'TG6-1',
+        power: 291918083,
+        powerRank: null,
+        avatar: '',
+        lastFetched: null
+    },
+    z: {
+        playerId: '169845860',
+        queryName: 'Zoey',
+        queryAlliance: 'TER',
+        name: 'Zoey',
+        alliance: 'TER',
+        levelLabel: 'TG8',
+        power: 447651520,
+        powerRank: 48,
+        avatar: 'https://got-global-avatar.akamaized.net/avatar/2026/11/07/v9JxWg_1794050377.png',
+        lastFetched: null
+    },
+    p: {
+        playerId: '221660473',
+        queryName: 'Patrick',
+        queryAlliance: '777',
+        name: 'Patrick',
+        alliance: '777',
+        levelLabel: 'TG6',
+        power: 280422941,
+        powerRank: null,
+        avatar: '',
+        lastFetched: null
     }
-    if (timerBlurUnlockHandle) clearTimeout(timerBlurUnlockHandle);
-    timerBlurUnlockHandle = setTimeout(() => {
-        const activeEl = document.activeElement;
-        const stillInTimer = activeEl && activeEl.classList && activeEl.classList.contains('time-input');
-        if (!stillInTimer) {
-            isTimerInputEditing = false;
-            saveState();
-        }
-    }, 120);
-}
+};
 
-function addTimerItem(accId, category) {
-    isTimerInputEditing = false;
-    const newItem = {
-        id: nextId++,
-        d: 0,
-        h: category === 'sunlight' ? 8 : 0,
-        m: category === 'master' ? 10 : 0,
-        endTime: null
-    };
-    store[accId][category].push(newItem);
-    renderGrid();
-    updateTimeline(true);
-    saveState();
-}
+let showSunlightEvent = true;
+let showAllTimelineDays = false;
+let latestStateUpdatedAt = 0;
+let isJobSelectActive = false;
+let isTimerInputEditing = false;
+let timerBlurUnlockHandle = null;
 
-function deleteTimerItem(accId, category, id) {
-    isTimerInputEditing = false;
-    if (store[accId][category].length <= 1) {
-        store[accId][category][0].endTime = null;
-        store[accId][category][0].d = 0;
-        store[accId][category][0].h = 0;
-        store[accId][category][0].m = 0;
-    } else {
-        store[accId][category] = store[accId][category].filter(it => it.id !== id);
+let store = {
+    h: {
+        soldiers: [{ id: 1, d: 0, h: 0, m: 0, endTime: null }],
+        tech: [{ id: 2, d: 0, h: 0, m: 0, endTime: null }],
+        master: [{ id: 101, d: 0, h: 0, m: 10, endTime: null }],
+        sunlight: [{ id: 201, d: 0, h: 8, m: 0, endTime: null }],
+        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false,
+        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false
+    },
+    z: {
+        soldiers: [{ id: 3, d: 0, h: 0, m: 0, endTime: null }],
+        tech: [{ id: 4, d: 0, h: 0, m: 0, endTime: null }],
+        master: [{ id: 102, d: 0, h: 0, m: 10, endTime: null }],
+        sunlight: [{ id: 202, d: 0, h: 8, m: 0, endTime: null }],
+        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false,
+        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false
+    },
+    p: {
+        soldiers: [{ id: 5, d: 0, h: 0, m: 0, endTime: null }],
+        tech: [{ id: 6, d: 0, h: 0, m: 0, endTime: null }],
+        master: [{ id: 103, d: 0, h: 0, m: 10, endTime: null }],
+        sunlight: [{ id: 203, d: 0, h: 8, m: 0, endTime: null }],
+        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false,
+        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false
     }
-    renderGrid();
-    updateTimeline(true);
-    saveState();
+};
+
+let notifHistory = [];
+let triggeredEventKeys = new Set();
+let nextId = 300;
+let audioCtx = null;
+let ringInterval = null;
+let activeSystemNotifications = [];
+let isInitialLoadDone = false;
+let serverTimeOffsetMs = 0;
+let cloudSyncHoldUntil = 0;
+
+let splashStartTime = 0;
+let isFirebaseFirstLoaded = false;
+let isSplashHidden = false;
+let hasAutoSyncedProfilesOnLoad = false;
+let autoSyncPollTimer = null;
+
+// 判斷目前是否處於「等待雲端同步」保護期（防止舊快取搶先結算或回寫覆蓋雲端）
+function isCloudSyncProtected() {
+    if (!hasFirebase || !dbRef) return false;
+    if (!isInitialLoadDone) return true;
+    return Date.now() < cloudSyncHoldUntil;
 }
 
-function updateInputVal(accId, category, id, field, val, shouldSaveNow = false) {
-    const item = store[accId][category].find(it => it.id === id);
-    if (!item) return;
-    let num = Math.max(0, parseInt(val, 10) || 0);
-    if (field === 'h' && num > 23) num = 23;
-    if (field === 'm' && num > 59) num = 59;
-    item[field] = num;
-    if (shouldSaveNow) saveState();
+function holdCloudSyncBriefly(ms = 3000) {
+    if (!hasFirebase || !dbRef) return;
+    cloudSyncHoldUntil = Math.max(cloudSyncHoldUntil, Date.now() + ms);
 }
 
-function handleTimerInput(event, inputEl, accId, category, id, field, nextIdStr) {
-    isTimerInputEditing = true;
-    let clean = inputEl.value.replace(/\D/g, '').slice(0, 2);
-    if (field === 'h' && Number(clean) > 23) clean = '23';
-    if (field === 'm' && Number(clean) > 59) clean = '59';
-    if (inputEl.value !== clean) {
-        inputEl.value = clean;
+// 3. 載入動畫 & 伺服器時間校準
+function startSplashLoader() {
+    const splash = document.getElementById('loadingSplash');
+    if (!splash) return;
+    splashStartTime = Date.now();
+    splash.classList.remove('hidden', 'shaki');
+
+    setTimeout(() => {
+        if (!isSplashHidden) splash.classList.add('shaki');
+    }, 300);
+
+    setTimeout(() => {
+        hideSplashScreen();
+    }, 1100);
+}
+
+function notifyDataReadyForSplash() {
+    if (isFirebaseFirstLoaded) return;
+    isFirebaseFirstLoaded = true;
+    const elapsed = Date.now() - splashStartTime;
+    const remain = Math.max(0, 350 - elapsed);
+    setTimeout(hideSplashScreen, remain);
+}
+
+function hideSplashScreen() {
+    if (isSplashHidden) return;
+    isSplashHidden = true;
+    const splash = document.getElementById('loadingSplash');
+    if (splash) {
+        splash.classList.add('shaki');
+        splash.classList.add('hidden');
     }
-    updateInputVal(accId, category, id, field, clean, false);
-
-    if (clean.length >= 2 && nextIdStr) {
-        const nextEl = document.getElementById(nextIdStr);
-        if (nextEl) {
-            nextEl.focus();
-            nextEl.select();
-        }
-    }
 }
 
-function handleTimerArrowNav(event, prevIdStr, nextIdStr, accId, category, id, field) {
-    if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        isTimerInputEditing = true;
-        if (prevIdStr) {
-            const prevEl = document.getElementById(prevIdStr);
-            if (prevEl) {
-                prevEl.focus();
-                prevEl.select();
+function getAccurateNow() {
+    return new Date(Date.now() + serverTimeOffsetMs);
+}
+
+function setupAutoTimeSync() {
+    if (!hasFirebase || !db) return;
+    try {
+        db.ref(".info/serverTimeOffset").on("value", (snap) => {
+            const offset = snap.val();
+            if (typeof offset === "number" && Math.abs(offset) < 12 * 3600 * 1000) {
+                serverTimeOffsetMs = offset;
+                if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
+                if (typeof updateTimeline === 'function') updateTimeline(true);
             }
-        }
-    } else if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        isTimerInputEditing = true;
-        if (nextIdStr) {
-            const nextEl = document.getElementById(nextIdStr);
-            if (nextEl) {
-                nextEl.focus();
-                nextEl.select();
-            }
-        } else {
-            event.target.blur();
-        }
-    } else if (event.key === 'Enter') {
-        event.preventDefault();
-        isTimerInputEditing = false;
-        startTimer(accId, category, id);
-    }
-}
-
-function fillGridReverseInputs(accId, id, d, h, m) {
-    isTimerInputEditing = false;
-    const item = store[accId]?.soldiers?.find(it => it.id === id);
-    if (!item) return;
-    item.d = d;
-    item.h = h;
-    item.m = m;
-
-    const dEl = document.getElementById(`in_d_${accId}_soldiers_${id}`);
-    const hEl = document.getElementById(`in_h_${accId}_soldiers_${id}`);
-    const mEl = document.getElementById(`in_m_${accId}_soldiers_${id}`);
-    if (dEl) dEl.value = String(d);
-    if (hEl) hEl.value = formatPad(h);
-    if (mEl) {
-        mEl.value = formatPad(m);
-        mEl.focus();
-        mEl.select();
-    }
-    saveState();
-}
-
-function startTimer(accId, category, id, options = {}) {
-    isTimerInputEditing = false;
-    ensureAudioContextUnlocked();
-    const item = store[accId][category].find(it => it.id === id);
-    if (!item) return { started: false, resolvedCooldownEvent: null };
-
-    const totalMs = ((item.d * 24 + item.h) * 60 + item.m) * 60 * 1000;
-    if (totalMs <= 0) {
-        alert('請先輸入倒數時間！');
-        return { started: false, resolvedCooldownEvent: null };
-    }
-
-    const endDate = new Date(getAccurateNow().getTime() + totalMs);
-    item.endTime = endDate;
-
-    if (category === 'soldiers' && typeof autoSyncJobFromTimer === 'function') {
-        autoSyncJobFromTimer(accId, 'soldier', endDate);
-    }
-    if (category === 'tech' && typeof autoSyncJobFromTimer === 'function') {
-        autoSyncJobFromTimer(accId, 'tech', endDate);
-    }
-
-    if (typeof autoResolveTodosForAction === 'function') {
-        autoResolveTodosForAction(accId, [category], id);
-    }
-
-    let resolvedCooldownEvent = null;
-    if (!options.skipCooldownResolve && typeof resolveCooldownPendingAfterTimerStart === 'function') {
-        resolvedCooldownEvent = resolveCooldownPendingAfterTimerStart(accId, category);
-    }
-
-    renderGrid();
-    updateTimeline(true);
-    saveState();
-
-    return { started: true, resolvedCooldownEvent };
-}
-
-function startPresetTimer(accId, category, id, d, h, m) {
-    isTimerInputEditing = false;
-    const item = store[accId][category].find(it => it.id === id);
-    if (!item) return;
-    item.d = d;
-    item.h = h;
-    item.m = m;
-    startTimer(accId, category, id);
-}
-
-function resetTimer(accId, category, id) {
-    isTimerInputEditing = false;
-    const item = store[accId][category].find(it => it.id === id);
-    if (!item) return;
-    if (item.endTime) {
-        const remainMs = Math.max(0, item.endTime.getTime() - getAccurateNow().getTime());
-        const totalMin = Math.ceil(remainMs / 60000);
-        if (totalMin > 0) {
-            item.d = Math.floor(totalMin / 1440);
-            item.h = Math.floor((totalMin % 1440) / 60);
-            item.m = totalMin % 60;
-        }
-    }
-    item.endTime = null;
-    if (category === 'soldiers' && store[accId] && !store[accId].soldierJobConfirmed) {
-        store[accId].soldierJobManual = false;
-    }
-    if (category === 'tech' && store[accId] && !store[accId].techJobConfirmed) {
-        store[accId].techJobManual = false;
-    }
-    renderGrid();
-    updateTimeline(true);
-    saveState();
-}
-
-function updateSunlightToggleBtnUI() {
-    const btn = document.getElementById('sunlightToggleBtn');
-    if (!btn) return;
-    if (showSunlightEvent) {
-        btn.classList.add('active');
-        btn.innerText = '☀️ 沐光：顯示';
-    } else {
-        btn.classList.remove('active');
-        btn.innerText = '☀️ 沐光：隱藏';
-    }
-}
-
-function toggleSunlightEvent() {
-    showSunlightEvent = !showSunlightEvent;
-    updateSunlightToggleBtnUI();
-    renderGrid();
-    updateTimeline(true);
-    saveState();
-}
-
-function renderProfileHeader(acc) {
-    const p = profiles[acc.id] || {};
-    const avatarSrc = p.avatar || getBearFaceFile(acc.id);
-    const charaBadge = getBearFaceFile(acc.id);
-    const crownHtml = acc.isMain ? `<span class="main-crown-badge">👑 主號</span>` : '';
-    const allianceHtml = p.alliance ? `<span class="profile-alliance">[${p.alliance}]</span>` : '';
-
-    return `
-        <div class="profile-card">
-            <button type="button" class="btn-edit-profile" title="編輯角色名稱與聯盟" onclick="editAccountQuery('${acc.id}')">✏️</button>
-            <div class="profile-avatar-wrap">
-                <img class="profile-avatar" src="${avatarSrc}" alt="${p.name || acc.id}" onerror="this.src='${charaBadge}'">
-                <img class="avatar-chara-badge" src="${charaBadge}" alt="">
-            </div>
-            <div class="profile-details">
-                <div class="profile-name-row">
-                    <span class="profile-name">${p.name || acc.id}</span>
-                    ${crownHtml}
-                    ${allianceHtml}
-                </div>
-                <div class="profile-stats-row">
-                    <span class="stat-pill tg">${p.levelLabel || 'TG'}</span>
-                    <span class="stat-pill power">⚔️ ${formatPower(p.power)}</span>
-                </div>
-            </div>
-        </div>
-    `;
-}
-
-function renderTimerRow(accId, category, item, index, isMulti) {
-    const now = getAccurateNow();
-    const isRunning = item.endTime && item.endTime.getTime() > now.getTime();
-    const remainMs = isRunning ? item.endTime.getTime() - now.getTime() : 0;
-    const dueClass = isRunning ? getDueBorderClass(item.endTime) : '';
-    const extraCardClass = category === 'master' ? 'master-card' : (category === 'sunlight' ? 'sunlight-card' : '');
-
-    const leftBadgeHtml = isMulti
-        ? `<div class="left-slot-box"><span class="flower-seq-badge">${index + 1}</span></div>`
-        : '';
-
-    let presetHtml = '';
-    if (!isRunning && category === 'master') {
-        presetHtml = `
-            <div class="preset-row">
-                <button class="btn-preset" onclick="startPresetTimer('${accId}','master',${item.id},0,0,10)">10分</button>
-                <button class="btn-preset" onclick="startPresetTimer('${accId}','master',${item.id},0,2,0)">2時</button>
-                <button class="btn-preset" onclick="startPresetTimer('${accId}','master',${item.id},0,10,0)">10時</button>
-                <button class="btn-preset" onclick="startPresetTimer('${accId}','master',${item.id},0,23,0)">23時</button>
-                <button class="btn-preset" onclick="startPresetTimer('${accId}','master',${item.id},3,0,0)">3天</button>
-                <button class="btn-preset" onclick="startPresetTimer('${accId}','master',${item.id},5,0,0)">5天</button>
-            </div>
-        `;
-    } else if (!isRunning && category === 'sunlight') {
-        presetHtml = `
-            <div class="preset-row">
-                <button class="btn-preset" onclick="startPresetTimer('${accId}','sunlight',${item.id},0,8,0)">▶ 8小時整</button>
-            </div>
-        `;
-    } else if (!isRunning && (category === 'soldiers' || category === 'tech')) {
-        const waitJob = typeof getWaitJobForTimerEnd === 'function' ? getWaitJobForTimerEnd(accId, category, now) : null;
-        if (waitJob) {
-            presetHtml = `
-                <div class="timer-reverse-hint wait">⏳ 等緊 ${waitJob.timeStr} 職位（${Math.ceil(waitJob.diffMs / 60000)} 分後）開${category === 'soldiers' ? '練' : '研'}</div>
-            `;
-        } else if (category === 'soldiers' && typeof getSoldierReversePlan === 'function') {
-            const revPlan = getSoldierReversePlan(accId, null, now);
-            if (revPlan) {
-                presetHtml = `
-                    <div class="timer-reverse-hint">
-                        <span>🎯 趕 ${revPlan.jobTimeHM}：練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
-                        <button type="button" class="btn-fill-reverse" onclick="fillGridReverseInputs('${accId}', ${item.id}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入</button>
-                    </div>
-                `;
-            }
-        }
-    }
-
-    if (isRunning) {
-        return `
-            <div class="timer-item-row">
-                ${leftBadgeHtml}
-                <div class="timer-card ${extraCardClass} ${dueClass}">
-                    <div class="timer-main-row">
-                        <div class="timer-info">
-                            <div class="timer-display" id="cd_${accId}_${category}_${item.id}">${formatCountdown(remainMs)}</div>
-                            <div class="timer-sub">${getDayTagHtml(item.endTime)}完結：${formatFullDateTime(item.endTime)}</div>
-                        </div>
-                        <div class="timer-actions">
-                            <button class="btn-action" onclick="resetTimer('${accId}','${category}',${item.id})">修改</button>
-                            ${isMulti ? `<button class="btn-del" title="刪除" onclick="deleteTimerItem('${accId}','${category}',${item.id})">✕</button>` : ''}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-    }
-
-    const dId = `in_d_${accId}_${category}_${item.id}`;
-    const hId = `in_h_${accId}_${category}_${item.id}`;
-    const mId = `in_m_${accId}_${category}_${item.id}`;
-
-    return `
-        <div class="timer-item-row">
-            ${leftBadgeHtml}
-            <div class="timer-card ${extraCardClass}">
-                <div class="timer-main-row">
-                    <div class="timer-inputs">
-                        <input type="text" inputmode="numeric" class="time-input" id="${dId}" value="${item.d}" maxlength="2"
-                            onfocus="onTimerInputFocus(this)"
-                            onblur="onTimerInputBlur(this, '${accId}', '${category}', ${item.id}, 'd')"
-                            oninput="handleTimerInput(event, this, '${accId}', '${category}', ${item.id}, 'd', '${hId}')"
-                            onkeydown="handleTimerArrowNav(event, null, '${hId}', '${accId}', '${category}', ${item.id}, 'd')">天
-                        <input type="text" inputmode="numeric" class="time-input" id="${hId}" value="${formatPad(item.h)}" maxlength="2"
-                            onfocus="onTimerInputFocus(this)"
-                            onblur="onTimerInputBlur(this, '${accId}', '${category}', ${item.id}, 'h')"
-                            oninput="handleTimerInput(event, this, '${accId}', '${category}', ${item.id}, 'h', '${mId}')"
-                            onkeydown="handleTimerArrowNav(event, '${dId}', '${mId}', '${accId}', '${category}', ${item.id}, 'h')">時
-                        <input type="text" inputmode="numeric" class="time-input" id="${mId}" value="${formatPad(item.m)}" maxlength="2"
-                            onfocus="onTimerInputFocus(this)"
-                            onblur="onTimerInputBlur(this, '${accId}', '${category}', ${item.id}, 'm')"
-                            oninput="handleTimerInput(event, this, '${accId}', '${category}', ${item.id}, 'm', null)"
-                            onkeydown="handleTimerArrowNav(event, '${hId}', null, '${accId}', '${category}', ${item.id}, 'm')">分
-                    </div>
-                    <div class="timer-actions">
-                        <button class="btn-action" onclick="startTimer('${accId}','${category}',${item.id})">▶ 開始</button>
-                        ${isMulti ? `<button class="btn-del" title="刪除" onclick="deleteTimerItem('${accId}','${category}',${item.id})">✕</button>` : ''}
-                    </div>
-                </div>
-                ${presetHtml}
-            </div>
-        </div>
-    `;
-}
-
-function renderGrid() {
-    const grid = document.getElementById('gridView');
-    if (!grid) return;
-
-    grid.innerHTML = accounts.map(acc => {
-        const s = store[acc.id];
-        const catBlocks = [
-            { key: 'soldiers', title: '⚔️ 士兵訓練', allowAdd: true },
-            { key: 'tech', title: '🔬 科技研究', allowAdd: true },
-            { key: 'master', title: '📖 大師技能', allowAdd: false },
-            ...(showSunlightEvent ? [{ key: 'sunlight', title: '☀️ 沐光之旅', allowAdd: false }] : [])
-        ];
-
-        const sectionsHtml = catBlocks.map(blk => {
-            const list = s[blk.key] || [];
-            const isMulti = list.length > 1;
-            return `
-                <div class="section-block">
-                    <div class="section-header">
-                        <span>${blk.title}</span>
-                        ${blk.allowAdd ? `<button class="btn-add" title="新增列隊" onclick="addTimerItem('${acc.id}','${blk.key}')">+</button>` : ''}
-                    </div>
-                    ${list.map((it, idx) => renderTimerRow(acc.id, blk.key, it, idx, isMulti)).join('')}
-                </div>
-            `;
-        }).join('');
-
-        const jobBoxHtml = typeof renderJobSummaryBox === 'function' ? renderJobSummaryBox(acc.id) : '';
-
-        return `
-            <div class="account-column ${acc.id}">
-                ${renderProfileHeader(acc)}
-                ${sectionsHtml}
-                ${jobBoxHtml}
-            </div>
-        `;
-    }).join('');
-}
-
-function toggleShowAllTimelineDays() {
-    showAllTimelineDays = !showAllTimelineDays;
-    updateTimeline(true);
-}
-
-function updateTimeline(force = false) {
-    const tlView = document.getElementById('timelineView');
-    if (!force && (!tlView || tlView.style.display !== 'block')) return;
-
-    const tasksEl = document.getElementById('timeline_tasks');
-    const soldierJobsEl = document.getElementById('timeline_soldier_jobs');
-    const techJobsEl = document.getElementById('timeline_tech_jobs');
-    if (!tasksEl || !soldierJobsEl || !techJobsEl) return;
-
-    const now = getAccurateNow();
-    const allTasks = [];
-
-    accounts.forEach(acc => {
-        const s = store[acc.id];
-        const cats = [
-            { key: 'soldiers', label: '士兵', tagClass: 'tag-soldier' },
-            { key: 'tech', label: '科技', tagClass: 'tag-tech' },
-            { key: 'master', label: '大師', tagClass: 'tag-master' },
-            ...(showSunlightEvent ? [{ key: 'sunlight', label: '沐光', tagClass: 'tag-sunlight' }] : [])
-        ];
-        cats.forEach(c => {
-            (s[c.key] || []).forEach(it => {
-                if (it.endTime && it.endTime.getTime() > now.getTime()) {
-                    allTasks.push({
-                        accId: acc.id,
-                        accName: getDisplayAccountName(acc.id),
-                        label: c.label,
-                        tagClass: c.tagClass,
-                        endTime: it.endTime
-                    });
-                }
-            });
         });
-    });
 
-    allTasks.sort((a, b) => a.endTime - b.endTime);
+        db.ref(".info/connected").on("value", (snap) => {
+            if (snap.val() === true) {
+                holdCloudSyncBriefly(3000);
+            }
+        });
+    } catch (e) {
+        serverTimeOffsetMs = 0;
+    }
+}
 
+// 4. 格式化工具函式
+function formatPad(n) {
+    return String(Math.max(0, parseInt(n, 10) || 0)).padStart(2, '0');
+}
+
+function formatTimeHM(date) {
+    if (!date || isNaN(date.getTime())) return '';
+    return `${formatPad(date.getHours())}:${formatPad(date.getMinutes())}`;
+}
+
+function formatFullDateTime(date) {
+    if (!date || isNaN(date.getTime())) return '';
+    const m = formatPad(date.getMonth() + 1);
+    const d = formatPad(date.getDate());
+    const hm = formatTimeHM(date);
+    return `${m}/${d} ${hm}`;
+}
+
+function formatCountdown(ms) {
+    if (ms <= 0) return "00:00:00";
+    const totalSec = Math.floor(ms / 1000);
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (d > 0) return `${d}天 ${formatPad(h)}:${formatPad(m)}:${formatPad(s)}`;
+    return `${formatPad(h)}:${formatPad(m)}:${formatPad(s)}`;
+}
+
+function formatPower(num) {
+    if (!num || isNaN(num)) return '0.00M';
+    const n = Number(num);
+    return (n / 1e6).toFixed(2) + 'M';
+}
+
+function formatKingshotLevel(level) {
+    const lv = Number(level) || 0;
+    if (lv > 30) {
+        const diff = lv - 30;
+        const tg = Math.floor(diff / 5);
+        const sub = diff % 5;
+        return sub > 0 ? `TG${tg}-${sub}` : `TG${tg}`;
+    }
+    return lv > 0 ? `Lv.${lv}` : 'TG';
+}
+
+function getDayTagHtml(targetDate) {
+    if (!targetDate || isNaN(targetDate.getTime())) return '';
+    const now = getAccurateNow();
     const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const limitDate = new Date(startToday.getTime() + 2 * 86400000);
-    const visibleTasks = showAllTimelineDays ? allTasks : allTasks.filter(t => t.endTime < limitDate);
+    const startTarget = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
+    const diffDays = Math.round((startTarget - startToday) / 86400000);
 
-    if (visibleTasks.length === 0) {
-        tasksEl.innerHTML = `<div style="text-align:center; color:#A38E7D; padding:24px 8px; font-size:14px;">目前沒有進行中的倒數項目</div>`;
-    } else {
-        let lastDateStr = '';
-        tasksEl.innerHTML = visibleTasks.map(t => {
-            const dStr = `${t.endTime.getFullYear()}-${t.endTime.getMonth()}-${t.endTime.getDate()}`;
-            const divider = (lastDateStr && lastDateStr !== dStr)
-                ? `<div class="date-dot-divider"><div class="date-dot-line"></div></div>`
-                : '';
-            lastDateStr = dStr;
-
-            return `
-                ${divider}
-                <div class="timeline-item ${t.accId}">
-                    <img class="tl-bear-sticker" src="${getBearFaceFile(t.accId)}" alt="">
-                    <div class="tl-left-group">
-                        <span class="tl-acc-name">${t.accName}</span>
-                        <span class="tag ${t.tagClass}">${t.label}</span>
-                    </div>
-                    <div style="text-align:right; font-size:13px;">
-                        <div>${getDayTagHtml(t.endTime)}${formatFullDateTime(t.endTime)}</div>
-                        <div style="font-size:12px; opacity:0.85;">${formatCountdown(t.endTime - now)}</div>
-                    </div>
-                </div>
-            `;
-        }).join('');
-    }
-
-    if (allTasks.length > visibleTasks.length || showAllTimelineDays) {
-        tasksEl.innerHTML += `
-            <button class="btn-more-tasks" onclick="toggleShowAllTimelineDays()">
-                ${showAllTimelineDays ? '收起後天以後項目 ▲' : `顯示全部 (${allTasks.length} 項) ▼`}
-            </button>
-        `;
-    }
-
-    const activeEl = document.activeElement;
-    const isSelectFocused = activeEl && activeEl.classList && activeEl.classList.contains('job-time-select');
-    if (!force && (isJobSelectActive || isSelectFocused)) {
-        accounts.forEach(acc => {
-            ['soldier', 'tech'].forEach(type => {
-                const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
-                const jDate = store[acc.id][dateKey];
-                const metaEl = document.getElementById(`tl_job_meta_${acc.id}_${type}`);
-                if (metaEl && jDate && !isNaN(jDate.getTime())) {
-                    const diff = jDate.getTime() - now.getTime();
-                    metaEl.innerHTML = diff > 0
-                        ? `${getDayTagHtml(jDate)}${formatFullDateTime(jDate)}（還有 ${formatCountdown(diff)}）`
-                        : `${formatFullDateTime(jDate)}（已解鎖）`;
-                }
-            });
-        });
-        return;
-    }
-
-    const renderJobColumn = (type) => {
-        const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
-        const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
-        const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
-
-        return accounts.map(acc => {
-            const s = store[acc.id];
-            const jTime = s[timeKey] || '';
-            const jDate = s[dateKey];
-            const jConf = !!s[confKey];
-            const accName = getDisplayAccountName(acc.id);
-            const inCooldown = isJobInCooldown(acc.id, type, now);
-            const isLocked = !!jConf || inCooldown;
-            const conflicts = jDate ? findSameJobCrossAccountConflicts(acc.id, type, jDate) : [];
-            const hasConflict = conflicts.length > 0;
-            const dueBorderClass = jDate ? getDueBorderClass(jDate) : '';
-
-            let metaText = '尚未預約';
-            if (jDate && !isNaN(jDate.getTime())) {
-                const diff = jDate.getTime() - now.getTime();
-                metaText = diff > 0
-                    ? `${getDayTagHtml(jDate)}${formatFullDateTime(jDate)}（還有 ${formatCountdown(diff)}）`
-                    : `${formatFullDateTime(jDate)}（已解鎖）`;
-            }
-
-            let warningHtml = '';
-            if (inCooldown) {
-                warningHtml = `<div class="job-warning-box">⏳ 同一職位拿到後 10 分鐘冷卻中，暫不可重新申請</div>`;
-            } else if (hasConflict && jDate) {
-                const whoText = formatConflictNamesChinese(conflicts);
-                warningHtml = `<div class="job-warning-box">⚠️ 與 ${whoText} 同時段相撞</div>`;
-            }
-
-            const lockTip = isLocked ? '已確認鎖定中，請先點擊上方「✔ 已確認預約」解除鎖定後再修改' : '';
-
-            return `
-                <div class="job-manage-card ${acc.id} ${dueBorderClass} ${hasConflict ? 'job-conflict-border' : ''}">
-                    <img class="job-bear-sticker" src="${getBearFaceFile(acc.id)}" alt="">
-                    <div class="job-manage-top">
-                        <span>${accName}</span>
-                        <button class="btn-confirm-job ${jConf ? 'confirmed' : ''}" onclick="toggleJobConfirm('${acc.id}','${type}')">
-                            ${jConf ? '✔ 已確認預約' : '⏳ 標記已確認'}
-                        </button>
-                    </div>
-                    <div class="job-manage-controls">
-                        <select class="job-time-select"
-                            ${isLocked ? `disabled title="${lockTip}"` : ''}
-                            onfocus="isJobSelectActive=true"
-                            onmousedown="isJobSelectActive=true"
-                            onblur="isJobSelectActive=false"
-                            onchange="setJobTime('${acc.id}','${type}',this.value,false)">
-                            ${generateJobOptions(jTime, '無預約', acc.id, type)}
-                        </select>
-                        <button class="btn-shift" ${isLocked ? `disabled title="${lockTip}"` : ''} onclick="shiftJobTime('${acc.id}','${type}',-30)">-30分</button>
-                        <button class="btn-shift" ${isLocked ? `disabled title="${lockTip}"` : ''} onclick="shiftJobTime('${acc.id}','${type}',30)">+30分</button>
-                    </div>
-                    <div class="job-manage-meta">
-                        <span id="tl_job_meta_${acc.id}_${type}">${metaText}</span>
-                    </div>
-                    ${warningHtml}
-                </div>
-            `;
-        }).join('');
-    };
-
-    soldierJobsEl.innerHTML = renderJobColumn('soldier');
-    techJobsEl.innerHTML = renderJobColumn('tech');
+    if (diffDays === 0) return `<span class="day-hl today">今日</span>`;
+    if (diffDays === 1) return `<span class="day-hl tomorrow">明日</span>`;
+    return '';
 }
 
-// 每秒倒數、到期通知（含 30 分內等職位免入待辦）、T+0 職位空閒先響鬧、T+10 冷卻智能暫緩
-function tickTimers() {
-    if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
-        return;
-    }
-
+function getDueBorderClass(targetDate) {
+    if (!targetDate || isNaN(targetDate.getTime())) return '';
     const now = getAccurateNow();
-    const nowMs = now.getTime();
-    let anyStateChanged = false;
+    const diffMs = targetDate.getTime() - now.getTime();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startTarget = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
+    const diffDays = Math.round((startTarget - startToday) / 86400000);
 
-    accounts.forEach(acc => {
-        const s = store[acc.id];
-        const accName = getDisplayAccountName(acc.id);
-        const catNames = {
-            soldiers: '士兵訓練',
-            tech: '科技研究',
-            master: '大師技能',
-            sunlight: '沐光之旅'
-        };
+    if (diffDays === 0) return 'due-today';
+    if (diffDays === 1 && diffMs > 0 && diffMs <= 24 * 3600 * 1000) return 'due-tomorrow';
+    return '';
+}
 
-        ['soldiers', 'tech', 'master', 'sunlight'].forEach(cat => {
-            (s[cat] || []).forEach(it => {
-                if (!it.endTime) return;
-                const endMs = it.endTime.getTime();
-                const remain = endMs - nowMs;
-                const el = document.getElementById(`cd_${acc.id}_${cat}_${it.id}`);
-                if (el && remain > 0) {
-                    el.innerText = formatCountdown(remain);
-                } else if (remain <= 0) {
-                    const evKey = `timer_${acc.id}_${cat}_${it.id}_${endMs}`;
-                    it.endTime = null;
-                    it.d = 0;
-                    it.h = 0;
-                    it.m = 0;
-                    anyStateChanged = true;
+function getDisplayAccountName(accId) {
+    const p = profiles[accId];
+    if (p && p.name) return p.name;
+    return accId.toUpperCase();
+}
 
-                    const isRecentCompletion = (nowMs - endMs) < 30 * 60 * 1000;
-                    if (isRecentCompletion && !triggeredEventKeys.has(evKey)) {
-                        triggeredEventKeys.add(evKey);
+function escapeAttr(str) {
+    return String(str).replace(/'/g, "\\'").replace(/"/g, "&quot;");
+}
 
-                        const waitJob = (cat === 'soldiers' || cat === 'tech') && typeof getWaitJobForTimerEnd === 'function'
-                            ? getWaitJobForTimerEnd(acc.id, cat, now)
-                            : null;
+// 5. 由 kingshot.net 帳號資料同步主頁 3 欄（優先以 playerId 對應，其次比對角色名）
+function syncProfilesFromKingshotAccounts(ksAccounts, shouldSave = true) {
+    if (!Array.isArray(ksAccounts) || ksAccounts.length === 0) return false;
 
-                        if (waitJob) {
-                            pushNotificationEvent({
-                                id: evKey,
-                                accId: acc.id,
-                                category: 'wait_job',
-                                gentle: true,
-                                title: `⏳ 等緊 ${waitJob.timeStr} 職位｜${accName}`,
-                                message: `[${accName}] ${catNames[cat]} 已完成，等緊 ${waitJob.timeStr} 職位開下一輪！`,
-                                timestamp: nowMs,
-                                unread: false
-                            }, true);
-                        } else {
-                            let extraNote = '';
-                            if (cat === 'soldiers') {
-                                const revPlan = typeof getSoldierReversePlan === 'function'
-                                    ? getSoldierReversePlan(acc.id, null, now)
-                                    : null;
-                                extraNote = revPlan
-                                    ? `（🎯 趕 ${revPlan.jobTimeHM} 職位：建議練 ${revPlan.rangeText}）`
-                                    : `（⚠️ 尚未約職位，點擊可揀時段反推）`;
-                            }
-                            pushNotificationEvent({
-                                id: evKey,
-                                accId: acc.id,
-                                category: cat,
-                                itemId: it.id,
-                                message: `[${accName}] ${catNames[cat]} 已完成！${extraNote}`,
-                                timestamp: nowMs,
-                                unread: true
-                            }, true);
-                        }
-                    }
-                }
-            });
-        });
-
-        [
-            { type: 'soldier', label: '士兵職位', date: s.soldierJobDate, conf: s.soldierJobConfirmed, cat: 'soldiers' },
-            { type: 'tech', label: '科技職位', date: s.techJobDate, conf: s.techJobConfirmed, cat: 'tech' }
-        ].forEach(job => {
-            if (!job.date || isNaN(job.date.getTime())) return;
-            const jobMs = job.date.getTime();
-            const diff = jobMs - nowMs;
-
-            const frontCdEl = document.getElementById(`front_job_cd_${acc.id}_${job.type}`);
-            if (frontCdEl && diff > 0 && typeof formatJobCountdownShort === 'function') {
-                frontCdEl.innerText = formatJobCountdownShort(diff);
-            }
-
-            // T+0 職位時間已到：只有當該類別至少有一條列隊空閒（未開始或已完結）先響鬧，
-            // 若全部列隊仲倒數緊未完（例如士兵未練完），唔會提早彈「直接開新一輪」通知
-            if (job.conf && diff <= 0 && diff > -10 * 60 * 1000) {
-                const jKey = `job_${acc.id}_${job.type}_${jobMs}`;
-                if (!triggeredEventKeys.has(jKey)) {
-                    triggeredEventKeys.add(jKey);
-                    const rawCat = s[job.cat];
-                    const catList = Array.isArray(rawCat) ? rawCat : (rawCat ? Object.values(rawCat).filter(Boolean) : []);
-                    const hasIdleSlot = catList.length === 0 || catList.some(it => !it.endTime || it.endTime.getTime() <= nowMs);
-                    if (hasIdleSlot) {
-                        pushNotificationEvent({
-                            id: jKey,
-                            accId: acc.id,
-                            category: `job_${job.type}`,
-                            title: `🏛️ ${job.label}已到｜${accName}`,
-                            message: `[${accName}] ${job.label} (${formatTimeHM(job.date)}) 已到！點擊直接開新一輪`,
-                            timestamp: nowMs,
-                            unread: false
-                        }, true);
-                    }
-                }
-            }
-
-            // T+10 冷卻結束：若冇進行中隊列或隊列快完（兵 30 分／科 60 分），先暫緩唔催
-            if (job.conf && nowMs - jobMs >= 10 * 60 * 1000 && nowMs - jobMs < 24 * 3600 * 1000) {
-                const cdKey = `cooldown_${acc.id}_${job.type}_${jobMs}`;
-                if (!triggeredEventKeys.has(cdKey)) {
-                    triggeredEventKeys.add(cdKey);
-                    const deferInfo = typeof shouldDeferCooldownNotification === 'function'
-                        ? shouldDeferCooldownNotification(acc.id, job.type, now)
-                        : { defer: false };
-
-                    if (deferInfo.defer && typeof setCooldownPending === 'function') {
-                        setCooldownPending(acc.id, job.type, {
-                            cdKey,
-                            jobMs,
-                            deferUntilMs: deferInfo.deferUntilMs
-                        });
-                    } else if (typeof buildCooldownEventPayload === 'function') {
-                        pushNotificationEvent(buildCooldownEventPayload(acc.id, job.type, cdKey, nowMs), true);
-                    } else {
-                        const activeEnd = getLatestActiveCategoryEndDate(acc.id, job.cat);
-                        const recSlot = activeEnd ? getRecommendedJobSlotFromDate(activeEnd) : null;
-                        pushNotificationEvent({
-                            id: cdKey,
-                            accId: acc.id,
-                            category: `cooldown_${job.type}`,
-                            recommendedTime: recSlot ? formatTimeHM(recSlot) : '',
-                            message: `[${accName}] ${job.label} 10 分鐘冷卻已結束，可重新預約！`,
-                            timestamp: nowMs,
-                            unread: true
-                        }, true);
-                    }
-                }
-            }
-        });
+    const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+    const byPid = new Map();
+    const byName = new Map();
+    ksAccounts.forEach(a => {
+        if (a && a.playerId) byPid.set(String(a.playerId), a);
+        if (a && a.name) byName.set(norm(a.name), a);
     });
 
-    if (typeof unlockExpiredJobsIfNeeded === 'function' && unlockExpiredJobsIfNeeded(now)) {
-        anyStateChanged = true;
-    }
+    let anyUpdated = false;
+    const nowIso = new Date().toISOString();
 
-    if (typeof tickCooldownPendingNotifications === 'function') {
-        tickCooldownPendingNotifications(now);
-    }
+    accounts.forEach(acc => {
+        const p = profiles[acc.id];
+        if (!p) return;
 
-    const activeEl = document.activeElement;
-    const isFrontSelectFocused = activeEl && activeEl.classList && activeEl.classList.contains('job-front-select');
+        let matched = p.playerId ? byPid.get(String(p.playerId)) : null;
+        if (!matched && p.queryName) matched = byName.get(norm(p.queryName));
+        if (!matched && p.name) matched = byName.get(norm(p.name));
+        if (!matched) return;
 
-    if (anyStateChanged) {
-        if (!isTimerInputEditing && !isJobSelectActive && !isFrontSelectFocused) renderGrid();
-        saveState(false);
-    }
+        const nextName = matched.name || p.name;
+        const nextAlliance = matched.allianceAbbr !== undefined
+            ? String(matched.allianceAbbr || '')
+            : (matched.alliance?.abbr ? String(matched.alliance.abbr) : p.alliance);
+        const nextLevelLabel = formatKingshotLevel(matched.level);
+        const nextPower = Number(matched.power || p.power || 0);
+        const nextAvatar = matched.avatar !== undefined
+            ? String(matched.avatar || '')
+            : String(matched.profilePhoto || '');
 
-    updateTimeline(false);
+        profiles[acc.id] = {
+            ...p,
+            playerId: String(matched.playerId || p.playerId || ''),
+            queryName: nextName,
+            name: nextName,
+            queryAlliance: nextAlliance,
+            alliance: nextAlliance,
+            levelLabel: nextLevelLabel || p.levelLabel,
+            power: nextPower,
+            avatar: nextAvatar,
+            lastFetched: nowIso
+        };
+        anyUpdated = true;
+    });
 
-    if (typeof tickEventAlarms === 'function') {
-        tickEventAlarms();
-    }
-}
-
-document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-        if (typeof holdCloudSyncBriefly === 'function') {
-            holdCloudSyncBriefly(2000);
-        }
-        setTimeout(() => {
-            tickTimers();
-        }, 2050);
-    }
-});
-
-function hideAllMainViews() {
-    const grid = document.getElementById('gridView');
-    const timeline = document.getElementById('timelineView');
-    const eventsView = document.getElementById('eventsView');
-    const resView = document.getElementById('resourcesView');
-    const gcView = document.getElementById('giftcodeView');
-    if (grid) grid.style.display = 'none';
-    if (timeline) timeline.style.display = 'none';
-    if (eventsView) eventsView.style.display = 'none';
-    if (resView) resView.style.display = 'none';
-    if (gcView) gcView.style.display = 'none';
-}
-
-function toggleNavDropdown(event) {
-    if (event) event.stopPropagation();
-    ensureAudioContextUnlocked();
-    const bellDrop = document.getElementById('notifDropdown');
-    if (bellDrop) bellDrop.classList.remove('open');
-
-    const navDrop = document.getElementById('navDropdown');
-    if (navDrop) navDrop.classList.toggle('open');
-}
-
-function selectNavPage(tabName) {
-    const navDrop = document.getElementById('navDropdown');
-    if (navDrop) navDrop.classList.remove('open');
-    switchMainTab(tabName, true);
-}
-
-function switchMainTab(tabName, updateUrlHash = true) {
-    const grid = document.getElementById('gridView');
-    const timeline = document.getElementById('timelineView');
-    const eventsView = document.getElementById('eventsView');
-    const resView = document.getElementById('resourcesView');
-    const gcView = document.getElementById('giftcodeView');
-    const timerOnlyBtns = document.getElementById('timerOnlyBtns');
-    const resOnlyBtns = document.getElementById('resOnlyBtns');
-    const gcOnlyBtns = document.getElementById('giftcodeOnlyBtns');
-    const btn = document.getElementById('toggleBtn');
-    const pageTitle = document.getElementById('pageMainTitle');
-    const navItemAlarm = document.getElementById('navItemAlarm');
-    const navItemResources = document.getElementById('navItemResources');
-    const navItemGiftcode = document.getElementById('navItemGiftcode');
-
-    hideAllMainViews();
-
-    const isAlarmSection = (tabName === 'grid' || tabName === 'timeline' || tabName === 'events');
-    if (timerOnlyBtns) {
-        timerOnlyBtns.style.display = isAlarmSection ? 'inline-flex' : 'none';
-    }
-    if (resOnlyBtns) {
-        resOnlyBtns.style.display = (tabName === 'resources') ? 'inline-flex' : 'none';
-    }
-    if (gcOnlyBtns) {
-        gcOnlyBtns.style.display = (tabName === 'giftcode') ? 'inline-flex' : 'none';
-    }
-    if (navItemAlarm) navItemAlarm.classList.toggle('active', isAlarmSection);
-    if (navItemResources) navItemResources.classList.toggle('active', tabName === 'resources');
-    if (navItemGiftcode) navItemGiftcode.classList.toggle('active', tabName === 'giftcode');
-
-    if (tabName === 'events') {
-        if (eventsView) eventsView.style.display = 'flex';
-        if (btn) btn.innerHTML = '<img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> 切換 3 欄視圖';
-        if (pageTitle) pageTitle.innerText = '活動鬧鐘';
-        if (typeof renderEventsView === 'function') renderEventsView();
-    } else if (tabName === 'timeline') {
-        if (timeline) timeline.style.display = 'block';
-        if (btn) btn.innerHTML = '<img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> 切換 3 欄視圖';
-        if (pageTitle) pageTitle.innerText = '多帳戶鬧鐘助手';
-        updateTimeline(true);
-    } else if (tabName === 'resources') {
-        if (resView) resView.style.display = 'block';
-        if (pageTitle) pageTitle.innerText = '多帳戶資源採集';
+    if (anyUpdated) {
+        if (shouldSave) saveProfiles();
+        if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
         if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
         if (typeof renderMobilizationSection === 'function') renderMobilizationSection();
-    } else if (tabName === 'giftcode') {
-        if (gcView) gcView.style.display = 'flex';
-        if (pageTitle) pageTitle.innerText = '禮包碼 & 聯盟名單';
-        if (typeof renderGiftcodeView === 'function') renderGiftcodeView();
-    } else {
-        tabName = 'grid';
-        if (grid) grid.style.display = 'grid';
-        if (btn) btn.innerHTML = '<img class="btn-icon-svg" src="./assets/btn_change.svg" alt=""> ⚔️ 活動鬧鐘';
-        if (pageTitle) pageTitle.innerText = '多帳戶鬧鐘助手';
+        if (typeof updateTimeline === 'function') updateTimeline(true);
     }
 
-    if (updateUrlHash) {
-        const nextHash = tabName === 'grid' ? '' : `#${tabName}`;
-        if (window.location.hash !== nextHash) {
-            history.replaceState(null, '', nextHash || window.location.pathname + window.location.search);
-        }
+    return anyUpdated;
+}
+
+// 開網頁時自動經 Tampermonkey 靜默刷新並拉取 kingshot.net 最新資料
+function triggerAutoKingshotSyncOnOpen() {
+    if (hasAutoSyncedProfilesOnLoad) return true;
+    if (typeof gcRequestSync !== 'function' || !window.__KS_SYNC_TM_READY__) return false;
+    hasAutoSyncedProfilesOnLoad = true;
+    if (autoSyncPollTimer) {
+        clearInterval(autoSyncPollTimer);
+        autoSyncPollTimer = null;
     }
+    gcRequestSync({ silent: true });
+    return true;
 }
 
-function toggleResourcesView() {
-    const resView = document.getElementById('resourcesView');
-    const isCurrentlyOpen = resView && resView.style.display === 'block';
-    switchMainTab(isCurrentlyOpen ? 'grid' : 'resources');
-}
-
-function openTimelineView() {
-    switchMainTab('timeline');
-}
-
-function toggleView() {
-    const eventsView = document.getElementById('eventsView');
-    const timeline = document.getElementById('timelineView');
-    const isSubOpen = (eventsView && eventsView.style.display === 'flex') ||
-                      (timeline && timeline.style.display === 'block');
-    switchMainTab(isSubOpen ? 'grid' : 'events');
-}
-
-function restoreTabFromHash() {
-    const hash = (window.location.hash || '').replace('#', '').trim();
-    if (hash === 'resources' || hash === 'timeline' || hash === 'giftcode' || hash === 'events') {
-        switchMainTab(hash, false);
-    } else {
-        switchMainTab('grid', false);
-    }
-}
-
-window.addEventListener('hashchange', restoreTabFromHash);
-
-document.addEventListener('click', (e) => {
-    const bellWrapper = document.getElementById('bellWrapper');
-    const bellDrop = document.getElementById('notifDropdown');
-    if (bellDrop && bellDrop.classList.contains('open') && bellWrapper && !bellWrapper.contains(e.target)) {
-        bellDrop.classList.remove('open');
-    }
-
-    const navWrapper = document.getElementById('navMenuWrapper');
-    const navDrop = document.getElementById('navDropdown');
-    if (navDrop && navDrop.classList.contains('open') && navWrapper && !navWrapper.contains(e.target)) {
-        navDrop.classList.remove('open');
-    }
+window.addEventListener('ks-tm-ready', () => {
+    triggerAutoKingshotSyncOnOpen();
 });
 
-function init() {
-    setupGlobalAudioUnlock();
-    startSplashLoader();
-    updateNotifBadgeUI();
-    loadNotifHistory();
-    if (typeof loadCooldownPendingState === 'function') loadCooldownPendingState();
-    loadLocalBackups();
-    if (typeof initGiftcodeSync === 'function') initGiftcodeSync();
-    if (typeof initEventsAlarm === 'function') initEventsAlarm();
-    updateSunlightToggleBtnUI();
-    renderGrid();
-    restoreTabFromHash();
+window.addEventListener('load', () => {
+    setTimeout(triggerAutoKingshotSyncOnOpen, 250);
+});
 
-    setupFirebaseListeners();
-    if (typeof initNotifCloudSync === 'function') initNotifCloudSync();
-    if (typeof initCooldownPendingSync === 'function') initCooldownPendingSync();
-    setupAutoTimeSync();
-    fetchAllProfiles();
-
-    if (!hasFirebase || !dbRef) {
-        tickTimers();
+async function fetchAllProfiles() {
+    if (typeof gcState !== 'undefined' && Array.isArray(gcState.accounts) && gcState.accounts.length > 0) {
+        syncProfilesFromKingshotAccounts(gcState.accounts, false);
     }
-    setInterval(tickTimers, 1000);
-    setInterval(renderBellUI, 30000);
+
+    if (triggerAutoKingshotSyncOnOpen()) return;
+
+    // 每 300ms 檢查一次 Tampermonkey 是否就緒（最多等 15 秒，避免 Tesseract/Firebase 拖遲錯過）
+    let tries = 0;
+    if (autoSyncPollTimer) clearInterval(autoSyncPollTimer);
+    autoSyncPollTimer = setInterval(() => {
+        tries++;
+        if (triggerAutoKingshotSyncOnOpen() || tries >= 50) {
+            clearInterval(autoSyncPollTimer);
+            autoSyncPollTimer = null;
+        }
+    }, 300);
 }
 
-init();
+let editingProfileAccId = null;
+
+function editAccountQuery(accId) {
+    const current = profiles[accId];
+    if (!current) return;
+    editingProfileAccId = accId;
+
+    const nameInput = document.getElementById('modalProfileName');
+    const allianceInput = document.getElementById('modalProfileAlliance');
+    const modal = document.getElementById('profileEditModal');
+
+    if (nameInput) nameInput.value = current.queryName || current.name || '';
+    if (allianceInput) allianceInput.value = current.queryAlliance || current.alliance || '';
+    if (modal) modal.classList.add('open');
+    if (nameInput) setTimeout(() => nameInput.focus(), 50);
+}
+
+function closeProfileEditModal() {
+    editingProfileAccId = null;
+    const modal = document.getElementById('profileEditModal');
+    if (modal) modal.classList.remove('open');
+}
+
+async function saveProfileEditModal() {
+    if (!editingProfileAccId) return;
+    const accId = editingProfileAccId;
+    const current = profiles[accId];
+    const nameInput = document.getElementById('modalProfileName');
+    const allianceInput = document.getElementById('modalProfileAlliance');
+
+    const newName = (nameInput ? nameInput.value : '').trim();
+    const newAlliance = (allianceInput ? allianceInput.value : '').trim().toUpperCase();
+
+    if (!newName) {
+        alert('請輸入遊戲角色名稱！');
+        return;
+    }
+
+    current.queryName = newName;
+    current.name = newName;
+    current.queryAlliance = newAlliance;
+    current.alliance = newAlliance;
+
+    // 若輸入名稱可對應 kingshot.net 已同步帳號，立即切換並套用其資料
+    if (typeof gcState !== 'undefined' && Array.isArray(gcState.accounts)) {
+        const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+        const found = gcState.accounts.find(a => norm(a.name) === norm(newName));
+        if (found) {
+            current.playerId = String(found.playerId);
+            syncProfilesFromKingshotAccounts([found], false);
+        }
+    }
+
+    closeProfileEditModal();
+    saveProfiles();
+    if (typeof renderGrid === 'function') renderGrid();
+    if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
+    if (typeof updateTimeline === 'function') updateTimeline(true);
+
+    if (typeof gcRequestSync === 'function' && window.__KS_SYNC_TM_READY__) {
+        gcRequestSync({ silent: true });
+    }
+}
+
+// 6. Firebase 與本地儲存資料序列化
+function serializeStore(customTimestamp = null) {
+    const stamp = typeof customTimestamp === 'number'
+        ? customTimestamp
+        : Math.max(Date.now(), latestStateUpdatedAt + 1);
+
+    const out = {
+        showSunlightEvent: showSunlightEvent,
+        resources: typeof resourcesStore !== 'undefined' ? resourcesStore : {},
+        mobilization: typeof serializeMobilizationStore === 'function' ? serializeMobilizationStore() : {},
+        updatedAt: stamp
+    };
+    accounts.forEach(acc => {
+        const s = store[acc.id];
+        out[acc.id] = {
+            soldiers: (s.soldiers || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
+            tech: (s.tech || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
+            master: (s.master || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
+            sunlight: (s.sunlight || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
+            soldierJobTime: s.soldierJobTime || '',
+            soldierJobDate: s.soldierJobDate ? s.soldierJobDate.getTime() : null,
+            soldierJobConfirmed: !!s.soldierJobConfirmed,
+            soldierJobManual: !!s.soldierJobManual,
+            techJobTime: s.techJobTime || '',
+            techJobDate: s.techJobDate ? s.techJobDate.getTime() : null,
+            techJobConfirmed: !!s.techJobConfirmed,
+            techJobManual: !!s.techJobManual
+        };
+    });
+    return out;
+}
+
+function applySerializedData(data) {
+    if (!data || typeof data !== 'object') return;
+    if (typeof data.updatedAt === 'number') {
+        latestStateUpdatedAt = Math.max(latestStateUpdatedAt, data.updatedAt);
+    }
+    if (typeof data.showSunlightEvent === 'boolean') {
+        showSunlightEvent = data.showSunlightEvent;
+        if (typeof updateSunlightToggleBtnUI === 'function') updateSunlightToggleBtnUI();
+    }
+    if (data.resources && typeof resourcesStore !== 'undefined') {
+        accounts.forEach(acc => {
+            if (data.resources[acc.id]) {
+                resourcesStore[acc.id] = {
+                    ...resourcesStore[acc.id],
+                    ...data.resources[acc.id]
+                };
+            }
+        });
+    }
+    if (data.mobilization && typeof applyMobilizationSerialized === 'function') {
+        applyMobilizationSerialized(data.mobilization);
+    }
+
+    accounts.forEach(acc => {
+        const d = data[acc.id];
+        if (!d) return;
+        ['soldiers', 'tech', 'master', 'sunlight'].forEach(cat => {
+            const rawList = Array.isArray(d[cat])
+                ? d[cat]
+                : (d[cat] && typeof d[cat] === 'object' ? Object.values(d[cat]).filter(Boolean) : null);
+
+            if (rawList && rawList.length > 0) {
+                store[acc.id][cat] = rawList.map(it => {
+                    const numId = Number(it.id) || nextId++;
+                    if (numId >= nextId) nextId = numId + 1;
+                    return {
+                        id: numId,
+                        d: Number(it.d) || 0,
+                        h: Number(it.h) || 0,
+                        m: Number(it.m) || 0,
+                        endTime: it.endTime ? new Date(Number(it.endTime)) : null
+                    };
+                });
+            }
+        });
+        store[acc.id].soldierJobTime = d.soldierJobTime || '';
+        store[acc.id].soldierJobDate = d.soldierJobDate ? new Date(Number(d.soldierJobDate)) : null;
+        store[acc.id].soldierJobConfirmed = !!d.soldierJobConfirmed;
+        store[acc.id].soldierJobManual = !!d.soldierJobManual;
+
+        store[acc.id].techJobTime = d.techJobTime || '';
+        store[acc.id].techJobDate = d.techJobDate ? new Date(Number(d.techJobDate)) : null;
+        store[acc.id].techJobConfirmed = !!d.techJobConfirmed;
+        store[acc.id].techJobManual = !!d.techJobManual;
+    });
+
+    if (typeof normalizeAllJobsConsistency === 'function') {
+        normalizeAllJobsConsistency();
+    }
+}
+
+function saveState(isUserAction = true) {
+    if (hasFirebase && dbRef && !isInitialLoadDone) {
+        console.warn("尚未完成首次雲端同步，已攔截寫入以防止舊資料覆蓋雲端");
+        return;
+    }
+    if (!isUserAction && isCloudSyncProtected()) {
+        return;
+    }
+
+    if (isUserAction) {
+        cloudSyncHoldUntil = 0;
+    }
+
+    const payload = serializeStore();
+    latestStateUpdatedAt = payload.updatedAt;
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {}
+
+    if (hasFirebase && dbRef) {
+        dbRef.set(payload).catch(err => console.warn("Firebase 寫入失敗:", err));
+    }
+}
+
+function saveProfiles() {
+    try {
+        localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profiles));
+    } catch (e) {}
+
+    if (hasFirebase && profileDbRef) {
+        profileDbRef.set(profiles).catch(err => console.warn("Profiles 寫入失敗:", err));
+    }
+}
+
+function loadLocalBackups() {
+    try {
+        const rawP = localStorage.getItem(PROFILE_STORAGE_KEY);
+        if (rawP) {
+            const parsedP = JSON.parse(rawP);
+            accounts.forEach(acc => {
+                if (parsedP && parsedP[acc.id]) {
+                    profiles[acc.id] = { ...profiles[acc.id], ...parsedP[acc.id] };
+                }
+            });
+        }
+    } catch (e) {}
+
+    try {
+        const rawS = localStorage.getItem(STORAGE_KEY);
+        if (rawS) applySerializedData(JSON.parse(rawS));
+    } catch (e) {}
+}
+
+function setupFirebaseListeners() {
+    const syncBadge = document.getElementById('syncBadge');
+    if (!hasFirebase || !dbRef) {
+        isInitialLoadDone = true;
+        cloudSyncHoldUntil = 0;
+        if (syncBadge) {
+            syncBadge.className = 'sync-badge error';
+            syncBadge.innerText = '💾 本地儲存模式';
+        }
+        notifyDataReadyForSplash();
+        return;
+    }
+
+    dbRef.on("value", (snap) => {
+        const val = snap.val();
+        if (val) {
+            if (isInitialLoadDone && typeof val.updatedAt === 'number' && latestStateUpdatedAt > 0 && val.updatedAt < latestStateUpdatedAt) {
+                console.warn("已攔截較舊的雲端快照，防止覆蓋最新計時");
+                return;
+            }
+            applySerializedData(val);
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(val)); } catch (e) {}
+        }
+        isInitialLoadDone = true;
+        cloudSyncHoldUntil = 0;
+
+        if (syncBadge) {
+            syncBadge.className = 'sync-badge connected';
+            syncBadge.innerText = '🟢 雲端已同步';
+        }
+
+        const activeEl = document.activeElement;
+        const isTypingResource = activeEl && activeEl.classList && activeEl.classList.contains('res-num-input');
+        const isTypingMob = activeEl && activeEl.classList && activeEl.classList.contains('mob-march-input');
+        const isTypingTimer = isTimerInputEditing || (activeEl && activeEl.classList && activeEl.classList.contains('time-input'));
+
+        if (!isTypingTimer && typeof renderGrid === 'function') {
+            renderGrid();
+        }
+        if (typeof renderResourcesGrid === 'function') {
+            if (isTypingResource) {
+                accounts.forEach(acc => {
+                    if (typeof refreshAccountResourceVisualsOnly === 'function') {
+                        refreshAccountResourceVisualsOnly(acc.id, activeEl.id);
+                    }
+                });
+            } else {
+                renderResourcesGrid();
+            }
+        }
+        if (typeof renderMobilizationSection === 'function' && !isTypingMob) {
+            renderMobilizationSection();
+        }
+        if (typeof updateTimeline === 'function') updateTimeline(true);
+        if (typeof tickTimers === 'function') tickTimers();
+        if (typeof renderBellUI === 'function') renderBellUI(false);
+        notifyDataReadyForSplash();
+    }, (err) => {
+        isInitialLoadDone = true;
+        cloudSyncHoldUntil = 0;
+        if (syncBadge) {
+            syncBadge.className = 'sync-badge error';
+            syncBadge.innerText = '⚠️ 雲端連線異常';
+        }
+        notifyDataReadyForSplash();
+    });
+
+    if (profileDbRef) {
+        profileDbRef.on("value", (snap) => {
+            const val = snap.val();
+            if (val) {
+                accounts.forEach(acc => {
+                    if (val[acc.id]) {
+                        profiles[acc.id] = { ...profiles[acc.id], ...val[acc.id] };
+                    }
+                });
+                try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profiles)); } catch (e) {}
+                if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
+                if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
+                if (typeof renderMobilizationSection === 'function') renderMobilizationSection();
+                if (typeof updateTimeline === 'function') updateTimeline(true);
+            }
+        });
+    }
+}
