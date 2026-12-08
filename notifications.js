@@ -1,5 +1,5 @@
 // ==========================================
-// NOTIFICATIONS.JS：鈴聲提示、輕提示與靜音桌面通知（T+0 職位唔入待辦、士兵反推輸入框、自動銷案）
+// NOTIFICATIONS.JS：鈴聲提示、輕提示與靜音桌面通知（T+0 職位唔入待辦、防覆蓋進行中隊列、士兵反推、自動銷案）
 // ==========================================
 let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
@@ -350,8 +350,7 @@ function markAllNotifsRead() {
 
 function clearAllNotifs() {
     notifHistory = notifHistory.filter(n => n.unread);
-    saveNotifHistory(false);
-    renderBellUI(true);
+    saveNotifHistory(true);
 }
 
 function formatRelativeAgo(timestampMs) {
@@ -433,6 +432,14 @@ function handleTodoArrowNav(event, prevIdStr, nextIdStr, idx, notifId, accId, ca
     }
 }
 
+function hasAnyIdleSlotInCategory(accId, category) {
+    const rawList = store[accId]?.[category];
+    const list = Array.isArray(rawList) ? rawList : (rawList ? Object.values(rawList).filter(Boolean) : []);
+    if (list.length === 0) return false;
+    const nowMs = getAccurateNow().getTime();
+    return list.some(it => !it.endTime || it.endTime.getTime() <= nowMs);
+}
+
 function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, options = {}) {
     ensureAudioContextUnlocked();
     const safeD = Math.max(0, parseInt(d, 10) || 0);
@@ -447,51 +454,60 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
 
     let resolvedCooldownEvent = null;
 
-    if (store[accId] && store[accId][category]) {
-        if (!Array.isArray(store[accId][category])) {
-            store[accId][category] = Object.values(store[accId][category]).filter(Boolean);
-        }
-        const list = store[accId][category];
-        const nowMs = getAccurateNow().getTime();
+    if (!store[accId] || !store[accId][category]) {
+        return { started: false, resolvedCooldownEvent: null };
+    }
 
-        let target = (itemId !== null && itemId !== undefined && itemId !== '')
-            ? list.find(it => String(it.id) === String(itemId))
-            : null;
-        if (!target) {
-            target = list.find(it => !it.endTime || it.endTime.getTime() <= nowMs) || list[0];
-        }
+    if (!Array.isArray(store[accId][category])) {
+        store[accId][category] = Object.values(store[accId][category]).filter(Boolean);
+    }
+    const list = store[accId][category];
+    const nowMs = getAccurateNow().getTime();
 
-        if (target) {
-            target.d = safeD;
-            target.h = safeH;
-            target.m = safeM;
+    let target = (itemId !== null && itemId !== undefined && itemId !== '')
+        ? list.find(it => String(it.id) === String(itemId))
+        : null;
 
-            if (typeof startTimer === 'function') {
-                const startRes = startTimer(accId, category, target.id, {
-                    skipCooldownResolve: !!options.skipCooldownResolve
-                });
-                if (startRes && startRes.resolvedCooldownEvent) {
-                    resolvedCooldownEvent = startRes.resolvedCooldownEvent;
-                }
-            } else {
-                const endDate = new Date(nowMs + totalMs);
-                target.endTime = endDate;
-                if (category === 'soldiers' && typeof autoSyncJobFromTimer === 'function') {
-                    autoSyncJobFromTimer(accId, 'soldier', endDate);
-                }
-                if (category === 'tech' && typeof autoSyncJobFromTimer === 'function') {
-                    autoSyncJobFromTimer(accId, 'tech', endDate);
-                }
-                if (typeof renderGrid === 'function') renderGrid();
-                if (typeof updateTimeline === 'function') updateTimeline(true);
-                saveState();
-            }
+    // 若指定列隊目前仍在倒數中，改搵其他空閒列隊；絕對唔覆蓋進行中嘅計時器
+    if (target && target.endTime && target.endTime.getTime() > nowMs) {
+        target = list.find(it => !it.endTime || it.endTime.getTime() <= nowMs) || null;
+    } else if (!target) {
+        target = list.find(it => !it.endTime || it.endTime.getTime() <= nowMs) || null;
+    }
+
+    if (!target) {
+        alert('目前所有隊列都在倒數中，已保留原計時不會覆蓋！如需修改請到主畫面操作。');
+        return { started: false, resolvedCooldownEvent: null };
+    }
+
+    target.d = safeD;
+    target.h = safeH;
+    target.m = safeM;
+
+    if (typeof startTimer === 'function') {
+        const startRes = startTimer(accId, category, target.id, {
+            skipCooldownResolve: !!options.skipCooldownResolve
+        });
+        if (startRes && startRes.resolvedCooldownEvent) {
+            resolvedCooldownEvent = startRes.resolvedCooldownEvent;
         }
+    } else {
+        const endDate = new Date(nowMs + totalMs);
+        target.endTime = endDate;
+        if (category === 'soldiers' && typeof autoSyncJobFromTimer === 'function') {
+            autoSyncJobFromTimer(accId, 'soldier', endDate);
+        }
+        if (category === 'tech' && typeof autoSyncJobFromTimer === 'function') {
+            autoSyncJobFromTimer(accId, 'tech', endDate);
+        }
+        if (typeof renderGrid === 'function') renderGrid();
+        if (typeof updateTimeline === 'function') updateTimeline(true);
+        saveState();
     }
 
     const notifItem = notifHistory.find(n => n.id === notifId);
     if (notifItem) notifItem.unread = false;
-    autoResolveTodosForAction(accId, [category], itemId);
+    autoResolveTodosForAction(accId, [category], target.id);
 
     saveNotifHistory(false);
     renderBellUI(true);
@@ -741,6 +757,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     const saveBtn = document.getElementById('quickNotifSaveBtn');
     if (!modal || !titleEl || !subEl || !bodyEl || !saveBtn) return;
 
+    saveBtn.disabled = false;
     activeQuickNotifPayload = eventObj;
     const accId = eventObj.accId || inferAccIdFromMessage(eventObj.message);
     const accName = typeof getDisplayAccountName === 'function' ? getDisplayAccountName(accId) : accId.toUpperCase();
@@ -749,7 +766,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     // 類型 1：活動鬧鐘（點擊通知即改該活動日期／時間）
     if (cat === 'event_alarm' && eventObj.eventMeta && typeof eventsState !== 'undefined') {
         const meta = eventObj.eventMeta;
-        const { scope, key, lvIdx, slotIdx, icon, title, groupLabel } = meta;
+        const { scope, key, lvIdx, lvIdxs, slotIdx, icon, title, groupLabel } = meta;
 
         let curDate = '';
         let curTime = '';
@@ -760,8 +777,11 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
             curTz = eventsState.personal.eternity.tz || 'UTC';
             curTime = eventsState.personal.eternity.slots?.[slotIdx]?.time || '';
         } else if (eventsState.alliances?.[scope]) {
-            if (key === 'cesares' && lvIdx !== null && lvIdx !== undefined) {
-                const lvObj = eventsState.alliances[scope].cesares?.levels?.[lvIdx];
+            if (key === 'cesares') {
+                const targetIdx = (Array.isArray(lvIdxs) && lvIdxs.length > 0) ? lvIdxs[0] : lvIdx;
+                const lvObj = targetIdx !== null && targetIdx !== undefined
+                    ? eventsState.alliances[scope].cesares?.levels?.[targetIdx]
+                    : eventsState.alliances[scope].cesares?.levels?.[0];
                 if (lvObj) {
                     curDate = lvObj.date || '';
                     curTime = lvObj.time || '';
@@ -777,7 +797,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
 
         quickEventModalTz = curTz;
         titleEl.innerHTML = `${icon ? `<img class="quick-notif-title-icon" src="${escapeAttr(icon)}" alt="">` : ''}<span class="quick-notif-title-text">[${escapeAttr(groupLabel)}] ${escapeAttr(title)}</span>`;
-        subEl.innerText = customSubTitle || eventObj.message || '直接手打日期（MMDD）或時間（HHMM），按 Enter 即儲存更新';
+        subEl.innerText = customSubTitle || eventObj.message || '直打日期 (MMDD) 或時間 (HHMM)，按 Enter 儲存';
 
         const isDropdown = (key === 'swordland' || key === 'tac') && typeof EV_PLACEHOLDER_SLOTS !== 'undefined';
         let timeHtml = '';
@@ -804,18 +824,20 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         }
 
         bodyEl.innerHTML = `
-            <div class="quick-event-row">
-                <input type="text" inputmode="numeric" class="quick-event-date" id="quick_ev_date"
-                    value="${escapeAttr(curDate)}" placeholder="MMDD" maxlength="10"
-                    onfocus="this.select()"
-                    onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
-                ${timeHtml}
-                <button type="button" class="quick-tz-btn ${curTz === 'HKT' ? 'hkt' : 'utc'}" id="quick_ev_tz_btn"
-                    onclick="toggleQuickEventTz()">${curTz}</button>
+            <div class="quick-timer-card">
+                <div class="quick-event-row">
+                    <input type="text" inputmode="numeric" class="quick-event-date" id="quick_ev_date"
+                        value="${escapeAttr(curDate)}" placeholder="MMDD" maxlength="10"
+                        onfocus="this.select()"
+                        onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
+                    ${timeHtml}
+                    <button type="button" class="quick-tz-btn ${curTz === 'HKT' ? 'hkt' : 'utc'}" id="quick_ev_tz_btn"
+                        onclick="toggleQuickEventTz()">${curTz}</button>
+                </div>
+                <div class="quick-hint-note">💡 日期可直打 4 碼（例 1208）、時間 4 碼（例 1900）</div>
             </div>
-            <div class="quick-hint-note">💡 日期可直打 4 碼月日（例 1208）、時間直打 4 碼（例 1900）</div>
         `;
-        saveBtn.innerText = '儲存並更新';
+        saveBtn.innerText = '💾 儲存更新';
         modal.classList.add('open');
 
         setTimeout(() => {
@@ -848,13 +870,15 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
             : `<option value="">選擇時段</option>`;
 
         titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ 預約 ${jobLabel}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
-        subEl.innerText = customSubTitle || eventObj.message || '選擇下一輪職位時段後按確認，會自動將待辦標記完成';
+        subEl.innerText = customSubTitle || eventObj.message || '選擇下一輪職位時段後按確認';
         bodyEl.innerHTML = `
-            <div class="quick-event-row">
-                <select class="quick-event-select" id="quick_job_sel"
-                    onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
-                    ${optionsHtml}
-                </select>
+            <div class="quick-timer-card">
+                <div class="quick-event-row">
+                    <select class="quick-event-select" id="quick_job_sel"
+                        onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
+                        ${optionsHtml}
+                    </select>
+                </div>
             </div>
         `;
         saveBtn.innerText = '✔ 確認預約';
@@ -877,6 +901,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         sunlight: '☀️ 沐光之旅'
     };
     const defDur = getDefaultDurationForCategory(accId, timerCat, eventObj.itemId);
+    const hasIdleSlot = hasAnyIdleSlotInCategory(accId, timerCat);
 
     // 士兵反推提示（只限 soldiers 完結；T+0 剛上 Buff 或 科技 均不做反推）
     let soldierReverseHtml = '';
@@ -903,7 +928,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
             soldierReverseHtml = `
                 <div class="quick-reverse-box">
                     <div class="quick-reverse-row">
-                        <span class="quick-reverse-label">⚠️ 尚未約未來職位 · 試揀搶到邊個時段：</span>
+                        <span class="quick-reverse-label">⚠️ 未約職位 · 試揀時段反推：</span>
                         <select class="quick-reverse-select" id="quick_reverse_job_sel" onchange="onQuickReverseJobChange('${accId}')">
                             ${generateFutureJobOptions('', '選擇時段反推')}
                         </select>
@@ -940,40 +965,63 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
 
     if (isJobStart) {
         titleEl.innerHTML = `<span class="quick-notif-title-text">🏛️ ${cat === 'job_soldier' ? '士兵職位已到' : '科技職位已到'}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
-        subEl.innerText = customSubTitle || '職位 Buff 生效中！直接輸入新一輪倒數時間，打完按 Enter 即開練';
+        subEl.innerText = customSubTitle || (hasIdleSlot ? 'Buff 生效中！輸入倒數時間，按 Enter 即開新一輪' : '目前仍有隊列倒數中，系統已為你保留原計時');
     } else {
         titleEl.innerHTML = `<span class="quick-notif-title-text">${catLabels[timerCat] || '⏱️ 計時器'}</span><span class="quick-notif-acc-chip">${getQuickAccAvatarHtml(accId)}<span>${escapeAttr(accName)}</span></span>`;
-        subEl.innerText = customSubTitle || '輸入新一輪倒數時間（打完按 Enter 即開始並完成待辦）';
+        subEl.innerText = customSubTitle || '輸入倒數時間，按 Enter 即開始並完成待辦';
     }
 
+    const busyGuardHtml = !hasIdleSlot
+        ? `<div class="quick-running-warn">🛡️ 目前所有隊列都在進行中，為免中斷原計時已暫停直接覆蓋；如需調整請回主畫面操作。</div>`
+        : '';
+
     bodyEl.innerHTML = `
+        ${busyGuardHtml}
         ${soldierReverseHtml}
-        <div class="quick-timer-inputs">
-            <input type="text" inputmode="numeric" class="quick-num-input" id="quick_d" value="${defDur.d}" maxlength="2"
-                onfocus="this.select()"
-                onkeydown="handleQuickTimerArrowNav(event, null, 'quick_h')"
-                oninput="handleTodoNumberInput(event, this, 'd', 'quick_h')"><span>天</span>
-            <input type="text" inputmode="numeric" class="quick-num-input" id="quick_h" value="${formatPad(defDur.h)}" maxlength="2"
-                onfocus="this.select()"
-                onkeydown="handleQuickTimerArrowNav(event, 'quick_d', 'quick_m')"
-                oninput="handleTodoNumberInput(event, this, 'h', 'quick_m')"><span>時</span>
-            <input type="text" inputmode="numeric" class="quick-num-input" id="quick_m" value="${formatPad(defDur.m)}" maxlength="2"
-                onfocus="this.select()"
-                onkeydown="handleQuickTimerArrowNav(event, 'quick_h', null)"
-                oninput="handleTodoNumberInput(event, this, 'm', null)"><span>分</span>
+        <div class="quick-timer-card">
+            <div class="quick-timer-inputs">
+                <div class="quick-unit-box">
+                    <input type="text" inputmode="numeric" class="quick-num-input" id="quick_d" value="${defDur.d}" maxlength="2"
+                        ${!hasIdleSlot ? 'disabled' : ''}
+                        onfocus="this.select()"
+                        onkeydown="handleQuickTimerArrowNav(event, null, 'quick_h')"
+                        oninput="handleTodoNumberInput(event, this, 'd', 'quick_h')">
+                    <span class="quick-unit-label">天</span>
+                </div>
+                <div class="quick-unit-box">
+                    <input type="text" inputmode="numeric" class="quick-num-input" id="quick_h" value="${formatPad(defDur.h)}" maxlength="2"
+                        ${!hasIdleSlot ? 'disabled' : ''}
+                        onfocus="this.select()"
+                        onkeydown="handleQuickTimerArrowNav(event, 'quick_d', 'quick_m')"
+                        oninput="handleTodoNumberInput(event, this, 'h', 'quick_m')">
+                    <span class="quick-unit-label">時</span>
+                </div>
+                <div class="quick-unit-box">
+                    <input type="text" inputmode="numeric" class="quick-num-input" id="quick_m" value="${formatPad(defDur.m)}" maxlength="2"
+                        ${!hasIdleSlot ? 'disabled' : ''}
+                        onfocus="this.select()"
+                        onkeydown="handleQuickTimerArrowNav(event, 'quick_h', null)"
+                        oninput="handleTodoNumberInput(event, this, 'm', null)">
+                    <span class="quick-unit-label">分</span>
+                </div>
+            </div>
+            ${presetHtml}
         </div>
-        ${presetHtml}
     `;
+
     saveBtn.innerText = '▶ 開始新一輪';
+    saveBtn.disabled = !hasIdleSlot;
     modal.classList.add('open');
 
-    setTimeout(() => {
-        const dEl = document.getElementById('quick_d');
-        if (dEl) {
-            dEl.focus();
-            dEl.select();
-        }
-    }, 50);
+    if (hasIdleSlot) {
+        setTimeout(() => {
+            const dEl = document.getElementById('quick_d');
+            if (dEl) {
+                dEl.focus();
+                dEl.select();
+            }
+        }, 50);
+    }
 }
 
 function saveQuickNotifModal() {
@@ -985,7 +1033,7 @@ function saveQuickNotifModal() {
     const cat = payload.category || 'soldiers';
 
     if (cat === 'event_alarm' && payload.eventMeta && typeof eventsState !== 'undefined') {
-        const { scope, key, lvIdx, slotIdx } = payload.eventMeta;
+        const { scope, key, lvIdx, lvIdxs, slotIdx } = payload.eventMeta;
         const dateEl = document.getElementById('quick_ev_date');
         const timeEl = document.getElementById('quick_ev_time');
         const newDate = dateEl && typeof evNormalizeManualDateInput === 'function'
@@ -1017,11 +1065,18 @@ function saveQuickNotifModal() {
                 eventsState.personal.eternity.slots[slotIdx].time = newTime;
             }
         } else if (eventsState.alliances?.[scope]) {
-            if (key === 'cesares' && lvIdx !== null && eventsState.alliances[scope].cesares?.levels?.[lvIdx]) {
-                const lvObj = eventsState.alliances[scope].cesares.levels[lvIdx];
-                lvObj.date = newDate;
-                lvObj.time = newTime;
-                lvObj.tz = quickEventModalTz;
+            if (key === 'cesares' && eventsState.alliances[scope].cesares?.levels) {
+                const targets = (Array.isArray(lvIdxs) && lvIdxs.length > 0)
+                    ? lvIdxs
+                    : (lvIdx !== null && lvIdx !== undefined ? [lvIdx] : []);
+                targets.forEach(idx => {
+                    const lvObj = eventsState.alliances[scope].cesares.levels[idx];
+                    if (lvObj) {
+                        lvObj.date = newDate;
+                        lvObj.time = newTime;
+                        lvObj.tz = quickEventModalTz;
+                    }
+                });
             } else if (eventsState.alliances[scope][key]) {
                 const obj = eventsState.alliances[scope][key];
                 obj.date = newDate;
@@ -1069,12 +1124,11 @@ function saveQuickNotifModal() {
         return;
     }
 
-    // 若呢輪正正補觸發咗早前暫緩嘅 T+10 冷卻推薦，順手切去職位確認步（可按取消留喺待辦）
     if (res && res.started && res.resolvedCooldownEvent) {
         setTimeout(() => {
             openQuickNotifModal(
                 res.resolvedCooldownEvent,
-                `✅ 已開新一輪！推薦預約 ${res.resolvedCooldownEvent.recommendedTime || '以下時段'}（按關閉可留喺待辦稍後確認）`
+                `✅ 已開新一輪！推薦預約 ${res.resolvedCooldownEvent.recommendedTime || '以下時段'}`
             );
         }, 80);
     }
