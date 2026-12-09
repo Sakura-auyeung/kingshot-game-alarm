@@ -750,7 +750,7 @@ function setupFirebaseListeners() {
         }
 
         if (val) {
-            if (isInitialLoadDone && Date.now() < cloudSyncHoldUntil) {
+            if (isInitialLoadDone && isCloudSyncProtected()) {
                 console.warn("雲端保護期內，已略過舊快照覆蓋");
                 return;
             }
@@ -773,7 +773,7 @@ function setupFirebaseListeners() {
         }
         if (savedTimerDraft && store[savedTimerDraft.accId] && Array.isArray(store[savedTimerDraft.accId][savedTimerDraft.cat])) {
             const targetItem = store[savedTimerDraft.accId][savedTimerDraft.cat].find(it => it.id === savedTimerDraft.id);
-            if (targetItem && !targetItem.endTime) {
+            if (targetItem && (!targetItem.endTime || isTypingTimer)) {
                 targetItem.d = savedTimerDraft.d;
                 targetItem.h = savedTimerDraft.h;
                 targetItem.m = savedTimerDraft.m;
