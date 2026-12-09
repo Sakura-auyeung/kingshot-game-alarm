@@ -750,7 +750,7 @@ function setupFirebaseListeners() {
         }
 
         if (val) {
-            if (isInitialLoadDone && isCloudSyncProtected()) {
+            if (isInitialLoadDone && Date.now() < cloudSyncHoldUntil) {
                 console.warn("雲端保護期內，已略過舊快照覆蓋");
                 return;
             }
