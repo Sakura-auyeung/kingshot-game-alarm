@@ -894,6 +894,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     if (!modal || !titleEl || !subEl || !bodyEl || !saveBtn) return;
 
     saveBtn.disabled = false;
+    saveBtn.onclick = saveQuickNotifModal;
     activeQuickNotifPayload = eventObj;
     const accId = eventObj.accId || inferAccIdFromMessage(eventObj.message);
     const accName = typeof getDisplayAccountName === 'function' ? getDisplayAccountName(accId) : accId.toUpperCase();
@@ -1173,6 +1174,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
 
 function saveQuickNotifModal() {
     if (!activeQuickNotifPayload) {
+        console.warn('saveQuickNotifModal: payload 為 null');
         closeQuickNotifModal();
         return;
     }
@@ -1261,17 +1263,22 @@ function saveQuickNotifModal() {
     const chosenRevSlot = (timerCat === 'soldiers' && revSel) ? revSel.value : '';
     const alsoConfirmRev = !!(chosenRevSlot && revChk && revChk.checked);
 
-    closeQuickNotifModal();
     const res = startNewRoundFromTodo(payload.id, accId, timerCat, payload.itemId, d, h, m, {
         skipCooldownResolve: alsoConfirmRev
     });
 
-    if (res && res.started && alsoConfirmRev && typeof setJobTime === 'function') {
+    if (res && res.started) {
+        closeQuickNotifModal();
+    } else {
+        return;
+    }
+
+    if (alsoConfirmRev && typeof setJobTime === 'function') {
         setJobTime(accId, 'soldier', chosenRevSlot, true);
         return;
     }
 
-    if (res && res.started && res.resolvedCooldownEvent) {
+    if (res.resolvedCooldownEvent) {
         setTimeout(() => {
             openQuickNotifModal(
                 res.resolvedCooldownEvent,
