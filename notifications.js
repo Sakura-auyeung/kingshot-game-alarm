@@ -1,11 +1,10 @@
 // ==========================================
-// NOTIFICATIONS.JS：鈴聲提示（響1聲 vs 一直響）、簡化版待辦（點擊開 Popup）、彈窗兩步曲與自動銷案
+// NOTIFICATIONS.JS：鈴聲提示、待辦生命週期、簡化版待辦點擊跳轉與快速彈窗
 // ==========================================
 let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
 let quickEventModalTz = 'UTC';
 const activeJobAlarmRings = new Map();
-const gentleSystemNotifications = [];
 
 function isNonTodoCategory(category) {
     return category === 'event_alarm' ||
@@ -193,53 +192,30 @@ function requestDesktopNotificationPermission() {
     }
 }
 
-function closeSystemNotificationsById(notifId) {
-    if (!notifId || !Array.isArray(activeSystemNotifications)) return;
-    for (let i = activeSystemNotifications.length - 1; i >= 0; i--) {
-        const sysN = activeSystemNotifications[i];
-        if (sysN && sysN._notifId === notifId) {
-            activeSystemNotifications.splice(i, 1);
-            try { sysN.close(); } catch (e) {}
-        }
-    }
-}
-
 function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPayload = null, isGentle = false) {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'granted') {
         try {
             const resolvedIcon = resolveNotifIconUrl(iconUrl);
-            const resolvedTag = tagId || `alarm_${Date.now()}`;
             const n = new Notification(title, {
                 body: body,
                 icon: resolvedIcon,
-                tag: resolvedTag,
+                tag: tagId || `alarm_${Date.now()}`,
                 renotify: true,
-                requireInteraction: true,
+                requireInteraction: !isGentle,
                 silent: true
             });
 
-            // 響 1 聲嘅過渡通知：必定彈出 Windows 框，點落去只關閉通知，唔跳頁、唔開彈窗、亦唔蓋過其他響鬧
+            // 響 1 聲嘅過渡通知：點落去只關閉通知唔遮畫面，唔強行拉起網頁或開彈窗
             if (isGentle) {
-                gentleSystemNotifications.push(n);
-                const cleanupGentle = () => {
-                    const idx = gentleSystemNotifications.indexOf(n);
-                    if (idx !== -1) gentleSystemNotifications.splice(idx, 1);
-                };
-                n.onclose = cleanupGentle;
                 n.onclick = () => {
-                    cleanupGentle();
                     try { n.close(); } catch (e) {}
                 };
                 return;
             }
 
-            n._notifId = resolvedTag;
-            n._accId = notifPayload?.accId || inferAccIdFromMessage(body);
-            n._category = notifPayload?.category || '';
             activeSystemNotifications.push(n);
 
-            // 撳右上角「✕」或「關閉」只收埋框，未處理之前維持響鬧檢查
             n.onclose = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
@@ -248,7 +224,6 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 }
             };
 
-            // 撳通知中間內容：停聲、聚焦網頁並打開對應 Popup
             n.onclick = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
@@ -259,7 +234,7 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 }
                 stopRinging();
                 try { window.focus(); } catch (e) {}
-                try { n.close(); } catch (e) {}
+                n.close();
                 if (notifPayload) {
                     setTimeout(() => openQuickNotifModal(notifPayload), 60);
                 }
@@ -360,7 +335,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
         if (shouldAlert) {
             const isGentle = !!eventObj.gentle || eventObj.category !== 'event_alarm';
             if (isGentle) {
-                if (!ringInterval) playSingleChime();
+                playSingleChime();
             } else {
                 startRinging();
             }
@@ -400,7 +375,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
     }
 }
 
-// 開新計時或確認職位時，自動幫對應項目銷案（同步本地＋Firebase＋關 Windows 通知＋停聲）
+// 開新計時或確認職位時，自動幫對應項目銷案（同步本地＋Firebase＋停聲）
 function autoResolveTodosForAction(accId, categories, itemId = null) {
     const catList = Array.isArray(categories) ? categories : [categories];
 
@@ -424,16 +399,6 @@ function autoResolveTodosForAction(accId, categories, itemId = null) {
         n.unread = false;
         changed = true;
     });
-
-    if (Array.isArray(activeSystemNotifications) && activeSystemNotifications.length > 0) {
-        for (let i = activeSystemNotifications.length - 1; i >= 0; i--) {
-            const sysN = activeSystemNotifications[i];
-            if (sysN && sysN._accId === accId && catList.includes(sysN._category)) {
-                activeSystemNotifications.splice(i, 1);
-                try { sysN.close(); } catch (e) {}
-            }
-        }
-    }
 
     if (changed) {
         saveNotifHistory(false);
@@ -463,14 +428,6 @@ function toggleTodoDone(notifId) {
     const item = notifHistory.find(n => n.id === notifId);
     if (!item) return;
     item.unread = !item.unread;
-    if (!item.unread) {
-        if (item.category === 'job_soldier' || item.category === 'job_tech') {
-            const accId = item.accId || inferAccIdFromMessage(item.message);
-            const jType = item.category === 'job_soldier' ? 'soldier' : 'tech';
-            activeJobAlarmRings.delete(getJobRingKey(accId, jType));
-        }
-        closeSystemNotificationsById(notifId);
-    }
     saveNotifHistory(false);
     renderBellUI(true);
     if (!hasActiveRingingReason()) stopRinging();
@@ -479,12 +436,6 @@ function toggleTodoDone(notifId) {
 function markAllNotifsRead() {
     notifHistory.forEach(n => { n.unread = false; });
     activeJobAlarmRings.clear();
-    if (Array.isArray(activeSystemNotifications)) {
-        while (activeSystemNotifications.length > 0) {
-            const sysN = activeSystemNotifications.pop();
-            try { sysN.close(); } catch (e) {}
-        }
-    }
     saveNotifHistory(false);
     renderBellUI(true);
     if (!hasActiveRingingReason()) stopRinging();
@@ -494,6 +445,24 @@ function clearAllNotifs() {
     notifHistory = notifHistory.filter(n => n.unread);
     saveNotifHistory(false);
     renderBellUI(true);
+}
+
+// 點擊待辦項目：直接停聲、收起下拉並開同一個 quickNotifModal 處理
+function openTodoQuickModal(notifId) {
+    const item = notifHistory.find(n => n.id === notifId);
+    if (!item) return;
+    ensureAudioContextUnlocked();
+
+    if (item.category === 'job_soldier' || item.category === 'job_tech') {
+        const pAcc = item.accId || inferAccIdFromMessage(item.message);
+        const jType = item.category === 'job_soldier' ? 'soldier' : 'tech';
+        activeJobAlarmRings.delete(getJobRingKey(pAcc, jType));
+    }
+
+    const drop = document.getElementById('notifDropdown');
+    if (drop) drop.classList.remove('open');
+
+    openQuickNotifModal(item);
 }
 
 function formatRelativeAgo(timestampMs) {
@@ -692,24 +661,7 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
     }
 }
 
-// 簡化版待辦：撳待辦清單項目 -> 停聲、關閉對應桌面彈窗、收起清單並打開 Popup
-function openTodoModalFromItem(notifId) {
-    const item = notifHistory.find(n => n && n.id === notifId);
-    if (!item) return;
-    ensureAudioContextUnlocked();
-    if (item.category === 'job_soldier' || item.category === 'job_tech') {
-        const accId = item.accId || inferAccIdFromMessage(item.message);
-        const jType = item.category === 'job_soldier' ? 'soldier' : 'tech';
-        activeJobAlarmRings.delete(getJobRingKey(accId, jType));
-    }
-    closeSystemNotificationsById(notifId);
-    stopRinging();
-    const drop = document.getElementById('notifDropdown');
-    if (drop) drop.classList.remove('open');
-    openQuickNotifModal(item);
-}
-
-// --- 點擊 Windows 通知或待辦項目後彈出統一處理視窗（Popup） ---
+// --- 點擊桌面通知或待辦項目後彈出快速處理視窗 ---
 function closeQuickNotifModal() {
     if (activeQuickNotifPayload && (activeQuickNotifPayload.category === 'job_soldier' || activeQuickNotifPayload.category === 'job_tech')) {
         const accId = activeQuickNotifPayload.accId || inferAccIdFromMessage(activeQuickNotifPayload.message);
@@ -826,8 +778,7 @@ function toggleQuickEventTz() {
                     const isConfirmed = (key === 'swordland');
                     const idx = baseList.findIndex(t => typeof evConvertSlotTimeFromUtc === 'function' && evConvertSlotTimeFromUtc(t, oldTz) === curTime);
                     timeInput.innerHTML = baseList.map((utcT, i) => {
-                        const dispT = evConvertSlotTimeFromUtc(utcT, newTz);
-                        const sel = (i === idx || dispT === conv.timeStr) ? 'selected' : '';
+                        const dispT = typeof evConvertSlotTimeFromUtc === 'function' ? evConvertSlotTimeFromUtc(utcT, newTz) : utcT;
                         const label = isConfirmed ? dispT : `${dispT} (佔位${i + 1})`;
                         return `<option value="${dispT}" ${sel}>${label}</option>`;
                     }).join('');
@@ -994,7 +945,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         return;
     }
 
-    // 類型 3：士兵／科技／大師／沐光計時器（含職位到了直接先開新一輪、及士兵反推）
+    // 類型 3：士兵／科技／大師／沐光計時器（含職位已到直接先開新一輪、及士兵反推）
     const isJobStart = (cat === 'job_soldier' || cat === 'job_tech');
     const timerCat = cat === 'job_soldier' ? 'soldiers' : (cat === 'job_tech' ? 'tech' : cat);
 
@@ -1007,7 +958,6 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     const defDur = getDefaultDurationForCategory(accId, timerCat, eventObj.itemId);
     const hasIdleSlot = hasAnyIdleSlotInCategory(accId, timerCat);
 
-    // 士兵反推提示（只限 soldiers 完結；職位已到開練或科技均不做反推）
     let soldierReverseHtml = '';
     if (timerCat === 'soldiers' && !isJobStart) {
         const now = getAccurateNow();
@@ -1206,11 +1156,6 @@ function saveQuickNotifModal() {
         const accId = payload.accId || inferAccIdFromMessage(payload.message);
         const sel = document.getElementById('quick_job_sel');
         const val = sel ? sel.value : '';
-        if (!val) {
-            alert('請先選擇預約時段！');
-            if (sel) sel.focus();
-            return;
-        }
         closeQuickNotifModal();
         confirmJobFromTodo(payload.id, accId, jType, val);
         return;
@@ -1281,7 +1226,7 @@ function renderBellUI(forceRebuild = false) {
         return;
     }
 
-    listEl.innerHTML = notifHistory.map((item) => {
+    listEl.innerHTML = notifHistory.map(item => {
         const safeId = escapeAttr(item.id);
         const accId = item.accId || inferAccIdFromMessage(item.message);
         const bigEmoji = getCategoryEmoji(item.category, item.message);
@@ -1292,13 +1237,16 @@ function renderBellUI(forceRebuild = false) {
 
         return `
             <div class="todo-item ${item.unread ? 'pending' : 'done'} acc-${accId}">
-                <div class="todo-top-row" style="cursor:pointer;" title="點擊停止響聲並打開視窗處理" onclick="openTodoModalFromItem('${safeId}')">
-                    ${leadingIconHtml}
-                    <div class="todo-msg-wrap">
-                        <div class="todo-item-msg">${cleanMessage}</div>
-                        <div class="todo-item-meta">
-                            <span>🕒 ${formatRelativeAgo(item.timestamp)}</span>
-                            <span>${item.unread ? '待處理（點擊打開）' : '已完成'}</span>
+                <div class="todo-top-row">
+                    <div class="todo-open-area" style="display:flex; align-items:center; gap:8px; flex:1; min-width:0; cursor:pointer;"
+                         title="點擊打開處理視窗" onclick="openTodoQuickModal('${safeId}')">
+                        ${leadingIconHtml}
+                        <div class="todo-msg-wrap">
+                            <div class="todo-item-msg">${cleanMessage}</div>
+                            <div class="todo-item-meta">
+                                <span>🕒 ${formatRelativeAgo(item.timestamp)}</span>
+                                <span>${item.unread ? '待處理' : '已完成'}</span>
+                            </div>
                         </div>
                     </div>
                     <button type="button" class="todo-checkbox" title="${item.unread ? '標記為已完成' : '恢復待處理'}" onclick="event.stopPropagation(); toggleTodoDone('${safeId}')">
