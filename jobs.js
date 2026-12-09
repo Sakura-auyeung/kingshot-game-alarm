@@ -18,11 +18,12 @@ function getActiveJobQueueHints(accId, type) {
     const nowMs = getAccurateNow().getTime();
     const cat = type === 'soldier' ? 'soldiers' : 'tech';
     const prefix = type === 'soldier' ? '士兵' : '科技';
-    const list = (store[accId] && Array.isArray(store[accId][cat])) ? store[accId][cat] : [];
+    const rawList = store[accId]?.[cat];
+    const list = Array.isArray(rawList) ? rawList : (rawList ? Object.values(rawList).filter(Boolean) : []);
     const hints = [];
 
     list.forEach((it, idx) => {
-        if (it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs) {
+        if (it && it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs) {
             const slotDate = getRecommendedJobSlotFromDate(it.endTime);
             if (slotDate) {
                 hints.push({
@@ -120,12 +121,14 @@ function getRecommendedJobSlotFromDate(endDate) {
     return d;
 }
 
-function getLatestActiveCategoryEndDate(accId, category) {
-    const nowMs = getAccurateNow().getTime();
-    const list = (store[accId] && Array.isArray(store[accId][category])) ? store[accId][category] : [];
+// 只計算真係計時中（endTime > nowMs）的隊列，空住沒計時中的格不計算
+function getLatestActiveCategoryEndDate(accId, category, now = getAccurateNow()) {
+    const nowMs = now.getTime();
+    const rawList = store[accId]?.[category];
+    const list = Array.isArray(rawList) ? rawList : (rawList ? Object.values(rawList).filter(Boolean) : []);
     let latestDate = null;
     list.forEach(it => {
-        if (it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs) {
+        if (it && it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs) {
             if (!latestDate || it.endTime.getTime() > latestDate.getTime()) {
                 latestDate = it.endTime;
             }
@@ -136,20 +139,28 @@ function getLatestActiveCategoryEndDate(accId, category) {
 
 function getActiveCategoryEndTimesSorted(accId, category, now = getAccurateNow()) {
     const nowMs = now.getTime();
-    const list = (store[accId] && Array.isArray(store[accId][category])) ? store[accId][category] : [];
+    const rawList = store[accId]?.[category];
+    const list = Array.isArray(rawList) ? rawList : (rawList ? Object.values(rawList).filter(Boolean) : []);
     return list
-        .filter(it => it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs)
+        .filter(it => it && it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs)
         .map(it => it.endTime.getTime())
         .sort((a, b) => a - b);
 }
 
 function getActiveQueueItems(accId, category, now = getAccurateNow()) {
     const nowMs = now.getTime();
-    const list = (store[accId] && Array.isArray(store[accId][category])) ? store[accId][category] : [];
-    return list.filter(it => it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs);
+    const rawList = store[accId]?.[category];
+    const list = Array.isArray(rawList) ? rawList : (rawList ? Object.values(rawList).filter(Boolean) : []);
+    return list.filter(it => it && it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs);
 }
 
-// 判斷現時進行中隊列是否喺「職位到達之後」先開（區分 路線 C 舊訓練 vs 路線 A/B 新訓練）
+// 檢測隊列結束時間是否落喺職位時段內（[jobMs, jobMs + 30分鐘]）
+function isEndWithinJobSlotWindow(endMs, jobMs) {
+    if (!endMs || !jobMs) return false;
+    return endMs >= jobMs && endMs <= jobMs + 30 * 60 * 1000;
+}
+
+// 判斷現時進行中隊列是否喺「職位到達之後」先開（區分 舊訓練 vs 新訓練）
 function hasNewQueueStartedForJob(accId, category, jobMs) {
     const activeItems = getActiveQueueItems(accId, category);
     if (activeItems.length === 0) return false;
@@ -298,7 +309,7 @@ function clearCooldownPending(accId, type) {
     saveCooldownPendingState(false);
 }
 
-// 評估 T+10 冷卻結束後應該：跳過(狀態3/4)、輕提示(路線C)、暫緩(狀態2 >24h)、定即刻通知(狀態1 <=24h)
+// 評估 T+10 冷卻結束後應該：跳過(狀態3/4)、等待職位時段內舊隊列、暫緩(狀態2 >24h)、定即刻通知(狀態1 <=24h)
 function evaluateCooldownEndAction(accId, type, now = getAccurateNow(), jobMs = null) {
     const cat = type === 'soldier' ? 'soldiers' : 'tech';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
@@ -311,35 +322,31 @@ function evaluateCooldownEndAction(accId, type, now = getAccurateNow(), jobMs = 
     const isAlreadyConfirmedNext = !!(store[accId]?.[confKey] && isFutureSlot);
     const isManuallyPickedNext = !!(store[accId]?.[manualKey] && isFutureSlot && (!jobMs || curDate.getTime() !== jobMs));
 
-    // 狀態 4：已經手動約咗下一段／已經 ✔ 已確認 -> 唔彈通知、唔響、唔入待辦
+    // 情況 4：已經手動約咗下一段／已經 ✔ 已確認 -> 唔彈通知、唔響、唔入待辦
     if (isAlreadyConfirmedNext || isManuallyPickedNext) {
         return { mode: 'skip' };
     }
 
     const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
-    // 狀態 3：無任何進行中隊列 -> 唔彈通知、唔響、唔入待辦
+    // 情況 3：完全無進行中隊列 -> 唔彈通知、唔響、唔入待辦
     if (activeEnds.length === 0) {
         return { mode: 'skip' };
     }
 
-    // 路線 C：冷卻結束嗰刻，場上仲係職位到達前開落嘅「舊訓練／舊研究」；
-    // 若該舊隊列喺當前職位時段（jobMs + 30 分鐘）之內完，仲食到今次 Buff -> 響 1 聲輕提示；
-    // 若過咗 jobMs + 30 分鐘先完（例如 15:00 先完），食唔到今次 Buff -> 照樣一直響＋入待辦叫約下一輪
-    if (jobMs && !hasNewQueueStartedForJob(accId, cat, jobMs)) {
-        const slotEndMs = jobMs + 30 * 60 * 1000;
-        const hasQueueAfterSlot = activeEnds.some(endMs => endMs > slotEndMs);
-        if (!hasQueueAfterSlot) {
-            return { mode: 'gentle_old_queue' };
-        }
+    // 檢測進行中隊列是否在當前職位時段內（[jobMs, jobMs + 30分]）
+    const hasNewQueue = jobMs ? hasNewQueueStartedForJob(accId, cat, jobMs) : true;
+    if (!hasNewQueue && jobMs && activeEnds.length === 1 && isEndWithinJobSlotWindow(activeEnds[0], jobMs)) {
+        // 單隊列舊訓練且結束時間仍落在當前職位時段內（例如 14:00 職位、14:20 完），可食住現時 Buff 開新輪，先響 1 聲等該輪完
+        return { mode: 'gentle_old_queue' };
     }
 
-    // 狀態 2：有新進行中隊列，但剩餘超過 24 小時 -> 暫緩唔彈住，記住踏入 24 小時嗰刻補彈
+    // 情況 2：有進行中隊列，但剩餘超過 24 小時 -> 暫緩唔彈住，記住踏入 24 小時嗰刻補彈
     const enter24hMs = activeEnds[0] - 24 * 60 * 60 * 1000;
     if (nowMs < enter24hMs) {
         return { mode: 'defer', deferUntilMs: enter24hMs };
     }
 
-    // 狀態 1：有新進行中隊列，且剩餘 24 小時內 -> 一直響＋入待辦＋彈 Windows 通知
+    // 情況 1／舊隊列過咗當前職位時段（例如 15:00 完）或多列隊：一直響＋入待辦＋彈 Windows 通知
     return { mode: 'alert' };
 }
 
@@ -394,7 +401,7 @@ function resolveCooldownPendingAfterTimerStart(accId, category) {
     return evPayload;
 }
 
-// 踏入 24 小時預約期時由 tickTimers 準時補彈提醒（狀態 2 -> 狀態 1）
+// 踏入 24 小時預約期時由 tickTimers 準時補彈提醒（情況 2 -> 情況 1）
 function tickCooldownPendingNotifications(now = getAccurateNow()) {
     const nowMs = now.getTime();
     accounts.forEach(acc => {
@@ -582,7 +589,7 @@ function openJobConflictModal({ accId, type, targetDate, conflicts, onProceed })
     modal.classList.add('open');
 }
 
-// 只有「✔ 已確認」、冷卻中、或 14:00～14:30 現時段保留期先受保護；「⏳ 待確認」（不論手動定自動）一律跟隊列刷新
+// 只有「✔ 已確認」、冷卻中、或現時段保留期先受保護；「⏳ 待確認」（不論手動定自動）一律跟計時中隊列刷新
 function autoSyncJobFromTimer(accId, type, endDate, forceSync = false) {
     const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
@@ -599,7 +606,7 @@ function autoSyncJobFromTimer(accId, type, endDate, forceSync = false) {
     }
 
     const cat = type === 'soldier' ? 'soldiers' : 'tech';
-    const latestEnd = getLatestActiveCategoryEndDate(accId, cat) || endDate;
+    const latestEnd = getLatestActiveCategoryEndDate(accId, cat, now) || endDate;
     const slot = getRecommendedJobSlotFromDate(latestEnd);
     if (!slot) return;
 
@@ -611,7 +618,7 @@ function autoSyncJobFromTimer(accId, type, endDate, forceSync = false) {
     if (typeof renderBellUI === 'function') renderBellUI(false);
 }
 
-// 新增／修改／刪除訓練或科技隊列後，同步刷新未確認（⏳ 待確認）的推薦時段
+// 新增／修改／刪除訓練或科技隊列後，同步刷新未確認（⏳ 待確認）的推薦時段（空格唔計算）
 function syncUnconfirmedJobAfterQueueChange(accId, type) {
     const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
@@ -625,7 +632,7 @@ function syncUnconfirmedJobAfterQueueChange(accId, type) {
         return;
     }
 
-    const activeEnd = getLatestActiveCategoryEndDate(accId, cat);
+    const activeEnd = getLatestActiveCategoryEndDate(accId, cat, now);
     if (activeEnd) {
         autoSyncJobFromTimer(accId, type, activeEnd, true);
     } else if (!store[accId][manualKey]) {
@@ -765,7 +772,7 @@ function toggleJobConfirm(accId, type) {
         store[accId][manualKey] = false;
         store[accId][lastConfKey] = null;
         const cat = type === 'soldier' ? 'soldiers' : 'tech';
-        const activeEndDate = getLatestActiveCategoryEndDate(accId, cat);
+        const activeEndDate = getLatestActiveCategoryEndDate(accId, cat, now);
         if (activeEndDate) {
             autoSyncJobFromTimer(accId, type, activeEndDate, true);
         }
@@ -876,7 +883,7 @@ function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
                     store[acc.id][manualKey] = false;
                     changed = true;
                 }
-                const activeEnd = getLatestActiveCategoryEndDate(acc.id, cat);
+                const activeEnd = getLatestActiveCategoryEndDate(acc.id, cat, now);
                 if (activeEnd) {
                     autoSyncJobFromTimer(acc.id, type, activeEnd, true);
                     changed = true;
