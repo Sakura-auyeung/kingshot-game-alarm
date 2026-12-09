@@ -1,5 +1,5 @@
 // ==========================================
-// JOBS.JS：全帳號職位排程、過期解鎖、兩層撞期防呆、冷卻暫緩補推與士兵反推計算
+// JOBS.JS：全帳號職位排程、過期解鎖刷新、兩層撞期防呆、冷卻暫緩補推與士兵反推計算
 // ==========================================
 
 const COOLDOWN_PENDING_KEY = 'kingshot_cooldown_pending_v1';
@@ -290,10 +290,17 @@ function shouldDeferCooldownNotification(accId, type, now = getAccurateNow()) {
     const nowMs = now.getTime();
     const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
 
-    // 職位只可約 24 小時內：若無進行中隊列，或隊列完結時間超過 24 小時，一律暫緩唔提
-    if (activeEnds.length === 0 || (activeEnds[0] - nowMs) > 24 * 60 * 60 * 1000) {
+    // 無進行中隊列時先暫緩，待開新隊列時由 resolveCooldownPendingAfterTimerStart 補彈
+    if (activeEnds.length === 0) {
         return { defer: true, deferUntilMs: null };
     }
+
+    // 職位只可約 24 小時內：若隊列完結時間超過 24 小時，記錄準時踏入 24 小時嘅時間點再補彈
+    const enter24hMs = activeEnds[0] - 24 * 60 * 60 * 1000;
+    if (nowMs < enter24hMs) {
+        return { defer: true, deferUntilMs: enter24hMs };
+    }
+
     if ((activeEnds[0] - nowMs) <= thresholdMs) {
         return { defer: true, deferUntilMs: activeEnds[0] + 3 * 60 * 1000 };
     }
@@ -349,7 +356,7 @@ function resolveCooldownPendingAfterTimerStart(accId, category) {
     return evPayload;
 }
 
-// 若有另一條長隊列在進行，短隊列完結後逾 3 分鐘仍未開新隊列時由 tickTimers 補彈提醒
+// 若有另一條長隊列在進行，或踏入 24 小時預約期時由 tickTimers 補彈提醒
 function tickCooldownPendingNotifications(now = getAccurateNow()) {
     const nowMs = now.getTime();
     accounts.forEach(acc => {
@@ -602,7 +609,8 @@ function setJobTime(accId, type, timeStr, confirmed = false, onSuccess = null) {
     const [h, m] = timeStr.split(':').map(Number);
     const d = getAccurateNow();
     d.setHours(h, m, 0, 0);
-    if (d.getTime() < getAccurateNow().getTime() - 10 * 60 * 1000) {
+    const graceMs = confirmed ? 0 : 10 * 60 * 1000;
+    if (d.getTime() <= getAccurateNow().getTime() - graceMs) {
         d.setDate(d.getDate() + 1);
     }
 
@@ -745,7 +753,7 @@ function handleConflictPillClick(accId, type) {
     });
 }
 
-// 過期只解除鎖定並保留原本時段顯示「已解鎖」，不再自動改寫成下一輪時段
+// 過期解除鎖定；若有進行中隊列則自動刷新到下一輪推薦時段，否則保留原時段顯示「已解鎖」
 function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
     const nowMs = now.getTime();
     let changed = false;
@@ -755,6 +763,7 @@ function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
             const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
             const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
             const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
+            const cat = type === 'soldier' ? 'soldiers' : 'tech';
 
             const jDate = store[acc.id][dateKey];
             const jConf = !!store[acc.id][confKey];
@@ -770,6 +779,11 @@ function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
                 }
                 if (store[acc.id][manualKey]) {
                     store[acc.id][manualKey] = false;
+                    changed = true;
+                }
+                const activeEnd = getLatestActiveCategoryEndDate(acc.id, cat);
+                if (activeEnd) {
+                    autoSyncJobFromTimer(acc.id, type, activeEnd, true);
                     changed = true;
                 }
             }
