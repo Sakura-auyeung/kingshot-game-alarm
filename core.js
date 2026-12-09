@@ -34,6 +34,7 @@ try {
 const STORAGE_KEY = "multi_account_alarm_local_backup";
 const PROFILE_STORAGE_KEY = "multi_account_profiles_backup";
 const NOTIF_HISTORY_KEY = "multi_account_notif_history_v2";
+const TRIGGERED_KEYS_STORAGE = "kingshot_triggered_keys_v1";
 const ORIGINAL_TITLE = "多帳戶鬧鐘與職位助手";
 const KVK_SITE_PASSWORD = "K1177-uaU9_hnlqA3Uc6MJEHhpn17AQA";
 
@@ -93,31 +94,32 @@ let latestStateUpdatedAt = 0;
 let isJobSelectActive = false;
 let isTimerInputEditing = false;
 let timerBlurUnlockHandle = null;
+let lastEditingTimerKey = null;
 
 let store = {
     h: {
-        soldiers: [{ id: 1, d: 0, h: 0, m: 0, endTime: null }],
-        tech: [{ id: 2, d: 0, h: 0, m: 0, endTime: null }],
-        master: [{ id: 101, d: 0, h: 0, m: 10, endTime: null }],
-        sunlight: [{ id: 201, d: 0, h: 8, m: 0, endTime: null }],
-        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false,
-        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false
+        soldiers: [{ id: 1, d: 0, h: 0, m: 0, endTime: null, startedAt: null }],
+        tech: [{ id: 2, d: 0, h: 0, m: 0, endTime: null, startedAt: null }],
+        master: [{ id: 101, d: 0, h: 0, m: 10, endTime: null, startedAt: null }],
+        sunlight: [{ id: 201, d: 0, h: 8, m: 0, endTime: null, startedAt: null }],
+        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false, soldierLastConfirmedJobMs: null,
+        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false, techLastConfirmedJobMs: null
     },
     z: {
-        soldiers: [{ id: 3, d: 0, h: 0, m: 0, endTime: null }],
-        tech: [{ id: 4, d: 0, h: 0, m: 0, endTime: null }],
-        master: [{ id: 102, d: 0, h: 0, m: 10, endTime: null }],
-        sunlight: [{ id: 202, d: 0, h: 8, m: 0, endTime: null }],
-        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false,
-        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false
+        soldiers: [{ id: 3, d: 0, h: 0, m: 0, endTime: null, startedAt: null }],
+        tech: [{ id: 4, d: 0, h: 0, m: 0, endTime: null, startedAt: null }],
+        master: [{ id: 102, d: 0, h: 0, m: 10, endTime: null, startedAt: null }],
+        sunlight: [{ id: 202, d: 0, h: 8, m: 0, endTime: null, startedAt: null }],
+        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false, soldierLastConfirmedJobMs: null,
+        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false, techLastConfirmedJobMs: null
     },
     p: {
-        soldiers: [{ id: 5, d: 0, h: 0, m: 0, endTime: null }],
-        tech: [{ id: 6, d: 0, h: 0, m: 0, endTime: null }],
-        master: [{ id: 103, d: 0, h: 0, m: 10, endTime: null }],
-        sunlight: [{ id: 203, d: 0, h: 8, m: 0, endTime: null }],
-        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false,
-        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false
+        soldiers: [{ id: 5, d: 0, h: 0, m: 0, endTime: null, startedAt: null }],
+        tech: [{ id: 6, d: 0, h: 0, m: 0, endTime: null, startedAt: null }],
+        master: [{ id: 103, d: 0, h: 0, m: 10, endTime: null, startedAt: null }],
+        sunlight: [{ id: 203, d: 0, h: 8, m: 0, endTime: null, startedAt: null }],
+        soldierJobTime: '', soldierJobDate: null, soldierJobConfirmed: false, soldierJobManual: false, soldierLastConfirmedJobMs: null,
+        techJobTime: '', techJobDate: null, techJobConfirmed: false, techJobManual: false, techLastConfirmedJobMs: null
     }
 };
 
@@ -138,6 +140,30 @@ let isFirebaseFirstLoaded = false;
 let isSplashHidden = false;
 let hasAutoSyncedProfilesOnLoad = false;
 let autoSyncPollTimer = null;
+
+function loadTriggeredEventKeys() {
+    try {
+        const raw = localStorage.getItem(TRIGGERED_KEYS_STORAGE);
+        if (raw) {
+            const arr = JSON.parse(raw);
+            if (Array.isArray(arr)) {
+                arr.forEach(k => { if (k) triggeredEventKeys.add(String(k)); });
+            }
+        }
+    } catch (e) {}
+}
+
+function markTriggeredKey(key) {
+    if (!key) return;
+    triggeredEventKeys.add(key);
+    try {
+        const arr = Array.from(triggeredEventKeys).slice(-150);
+        if (triggeredEventKeys.size > 150) {
+            triggeredEventKeys = new Set(arr);
+        }
+        localStorage.setItem(TRIGGERED_KEYS_STORAGE, JSON.stringify(arr));
+    } catch (e) {}
+}
 
 // 判斷目前是否處於「等待雲端同步」保護期（防止舊快取／休眠醒來搶先結算或回寫覆蓋雲端）
 function isCloudSyncProtected() {
@@ -411,7 +437,6 @@ async function fetchAllProfiles() {
 
     if (triggerAutoKingshotSyncOnOpen()) return;
 
-    // 每 300ms 檢查一次 Tampermonkey 是否就緒（最多等 15 秒，避免 Tesseract/Firebase 拖遲錯過）
     let tries = 0;
     if (autoSyncPollTimer) clearInterval(autoSyncPollTimer);
     autoSyncPollTimer = setInterval(() => {
@@ -469,7 +494,6 @@ async function saveProfileEditModal() {
     current.queryAlliance = newAlliance;
     current.alliance = newAlliance;
 
-    // 若輸入名稱可對應 kingshot.net 已同步帳號，立即切換；若換了未知新名則清空舊 playerId 免被覆蓋回去
     if (typeof gcState !== 'undefined' && Array.isArray(gcState.accounts)) {
         const found = gcState.accounts.find(a => norm(a.name) === norm(newName));
         if (found) {
@@ -509,18 +533,36 @@ function serializeStore(customTimestamp = null) {
     accounts.forEach(acc => {
         const s = store[acc.id];
         out[acc.id] = {
-            soldiers: (s.soldiers || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
-            tech: (s.tech || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
-            master: (s.master || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
-            sunlight: (s.sunlight || []).map(it => ({ ...it, endTime: it.endTime ? it.endTime.getTime() : null })),
+            soldiers: (s.soldiers || []).map(it => ({
+                ...it,
+                endTime: it.endTime ? it.endTime.getTime() : null,
+                startedAt: it.startedAt ? Number(it.startedAt) : null
+            })),
+            tech: (s.tech || []).map(it => ({
+                ...it,
+                endTime: it.endTime ? it.endTime.getTime() : null,
+                startedAt: it.startedAt ? Number(it.startedAt) : null
+            })),
+            master: (s.master || []).map(it => ({
+                ...it,
+                endTime: it.endTime ? it.endTime.getTime() : null,
+                startedAt: it.startedAt ? Number(it.startedAt) : null
+            })),
+            sunlight: (s.sunlight || []).map(it => ({
+                ...it,
+                endTime: it.endTime ? it.endTime.getTime() : null,
+                startedAt: it.startedAt ? Number(it.startedAt) : null
+            })),
             soldierJobTime: s.soldierJobTime || '',
             soldierJobDate: s.soldierJobDate ? s.soldierJobDate.getTime() : null,
             soldierJobConfirmed: !!s.soldierJobConfirmed,
             soldierJobManual: !!s.soldierJobManual,
+            soldierLastConfirmedJobMs: s.soldierLastConfirmedJobMs ? Number(s.soldierLastConfirmedJobMs) : null,
             techJobTime: s.techJobTime || '',
             techJobDate: s.techJobDate ? s.techJobDate.getTime() : null,
             techJobConfirmed: !!s.techJobConfirmed,
-            techJobManual: !!s.techJobManual
+            techJobManual: !!s.techJobManual,
+            techLastConfirmedJobMs: s.techLastConfirmedJobMs ? Number(s.techLastConfirmedJobMs) : null
         };
     });
     return out;
@@ -571,7 +613,8 @@ function applySerializedData(data) {
                         d: Number(it.d) || 0,
                         h: Number(it.h) || 0,
                         m: Number(it.m) || 0,
-                        endTime: it.endTime ? new Date(Number(it.endTime)) : null
+                        endTime: it.endTime ? new Date(Number(it.endTime)) : null,
+                        startedAt: it.startedAt ? Number(it.startedAt) : null
                     };
                 });
             }
@@ -580,11 +623,13 @@ function applySerializedData(data) {
         store[acc.id].soldierJobDate = d.soldierJobDate ? new Date(Number(d.soldierJobDate)) : null;
         store[acc.id].soldierJobConfirmed = !!d.soldierJobConfirmed;
         store[acc.id].soldierJobManual = !!d.soldierJobManual;
+        store[acc.id].soldierLastConfirmedJobMs = d.soldierLastConfirmedJobMs ? Number(d.soldierLastConfirmedJobMs) : null;
 
         store[acc.id].techJobTime = d.techJobTime || '';
         store[acc.id].techJobDate = d.techJobDate ? new Date(Number(d.techJobDate)) : null;
         store[acc.id].techJobConfirmed = !!d.techJobConfirmed;
         store[acc.id].techJobManual = !!d.techJobManual;
+        store[acc.id].techLastConfirmedJobMs = d.techLastConfirmedJobMs ? Number(d.techLastConfirmedJobMs) : null;
     });
 
     if (typeof normalizeAllJobsConsistency === 'function') {
@@ -628,6 +673,7 @@ function saveProfiles() {
 }
 
 function loadLocalBackups() {
+    loadTriggeredEventKeys();
     try {
         const rawP = localStorage.getItem(PROFILE_STORAGE_KEY);
         if (rawP) {
@@ -644,6 +690,13 @@ function loadLocalBackups() {
         const rawS = localStorage.getItem(STORAGE_KEY);
         if (rawS) applySerializedData(JSON.parse(rawS));
     } catch (e) {}
+}
+
+function parseTimerInputDigitSafe(rawVal, maxVal = null) {
+    const hw = String(rawVal || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    let num = Math.max(0, parseInt(hw.replace(/\D/g, ''), 10) || 0);
+    if (maxVal !== null && num > maxVal) num = maxVal;
+    return num;
 }
 
 function setupFirebaseListeners() {
@@ -682,12 +735,38 @@ function setupFirebaseListeners() {
             }
         }
 
+        // 保護正在輸入中的計時器（直接由 DOM 讀取當前 d/h/m，防止 1334 變 00:34）
+        let savedTimerDraft = null;
+        if (isTypingTimer) {
+            let tInfo = lastEditingTimerKey;
+            if (activeEl && activeEl.id) {
+                const m = activeEl.id.match(/^in_[dhm]_([hzp])_([a-z]+)_(\d+)$/);
+                if (m) {
+                    tInfo = { accId: m[1], cat: m[2], id: Number(m[3]) };
+                }
+            }
+            if (tInfo) {
+                const dEl = document.getElementById(`in_d_${tInfo.accId}_${tInfo.cat}_${tInfo.id}`);
+                const hEl = document.getElementById(`in_h_${tInfo.accId}_${tInfo.cat}_${tInfo.id}`);
+                const mEl = document.getElementById(`in_m_${tInfo.accId}_${tInfo.cat}_${tInfo.id}`);
+                if (dEl || hEl || mEl) {
+                    savedTimerDraft = {
+                        accId: tInfo.accId,
+                        cat: tInfo.cat,
+                        id: tInfo.id,
+                        d: dEl ? parseTimerInputDigitSafe(dEl.value, 99) : 0,
+                        h: hEl ? parseTimerInputDigitSafe(hEl.value, 23) : 0,
+                        m: mEl ? parseTimerInputDigitSafe(mEl.value, 59) : 0
+                    };
+                }
+            }
+        }
+
         if (val) {
             if (isInitialLoadDone && typeof val.updatedAt === 'number' && latestStateUpdatedAt > 0 && val.updatedAt < latestStateUpdatedAt) {
                 console.warn("已攔截較舊的雲端快照，防止覆蓋最新計時");
                 return;
             }
-            // 首次載入以雲端 updatedAt 為基準，避免本地快取殘留過大時間戳
             if (!isInitialLoadDone && typeof val.updatedAt === 'number') {
                 latestStateUpdatedAt = val.updatedAt;
             }
@@ -700,6 +779,14 @@ function setupFirebaseListeners() {
         }
         if (savedMobDraft && typeof mobByAccount !== 'undefined' && mobByAccount[savedMobDraft.accId] && mobByAccount[savedMobDraft.accId].marches && mobByAccount[savedMobDraft.accId].marches[savedMobDraft.idx]) {
             mobByAccount[savedMobDraft.accId].marches[savedMobDraft.idx].rawK = savedMobDraft.rawK;
+        }
+        if (savedTimerDraft && store[savedTimerDraft.accId] && Array.isArray(store[savedTimerDraft.accId][savedTimerDraft.cat])) {
+            const targetItem = store[savedTimerDraft.accId][savedTimerDraft.cat].find(it => it.id === savedTimerDraft.id);
+            if (targetItem && !targetItem.endTime) {
+                targetItem.d = savedTimerDraft.d;
+                targetItem.h = savedTimerDraft.h;
+                targetItem.m = savedTimerDraft.m;
+            }
         }
 
         isInitialLoadDone = true;
