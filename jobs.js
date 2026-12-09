@@ -1,5 +1,5 @@
 // ==========================================
-// JOBS.JS：全帳號職位排程、過期解鎖刷新、兩層撞期防呆、冷卻暫緩補推與士兵反推計算
+// JOBS.JS：全帳號職位排程、過期解鎖（14:10解鎖、14:30結算）、兩層撞期防呆、冷卻暫緩補推與士兵反推計算
 // ==========================================
 
 const COOLDOWN_PENDING_KEY = 'kingshot_cooldown_pending_v1';
@@ -143,6 +143,20 @@ function getActiveCategoryEndTimesSorted(accId, category, now = getAccurateNow()
         .sort((a, b) => a - b);
 }
 
+function getActiveQueueItems(accId, category, now = getAccurateNow()) {
+    const nowMs = now.getTime();
+    const list = (store[accId] && Array.isArray(store[accId][category])) ? store[accId][category] : [];
+    return list.filter(it => it.endTime && !isNaN(it.endTime.getTime()) && it.endTime.getTime() > nowMs);
+}
+
+// 判斷現時進行中隊列是否喺「職位到達之後」先開（區分 路線 C 舊訓練 vs 路線 A/B 新訓練）
+function hasNewQueueStartedForJob(accId, category, jobMs) {
+    const activeItems = getActiveQueueItems(accId, category);
+    if (activeItems.length === 0) return false;
+    if (!jobMs) return true;
+    return activeItems.some(it => it.startedAt && Number(it.startedAt) >= (jobMs - 5000));
+}
+
 // 訓練/研究完結時檢查：該帳號是否已有「已確認」未來職位在 30 分鐘內（等食 Buff）
 function getWaitJobForTimerEnd(accId, category, now = getAccurateNow()) {
     if (category !== 'soldiers' && category !== 'tech') return null;
@@ -284,27 +298,43 @@ function clearCooldownPending(accId, type) {
     saveCooldownPendingState(false);
 }
 
-function shouldDeferCooldownNotification(accId, type, now = getAccurateNow()) {
+// 評估 T+10 冷卻結束後應該：跳過(狀態3/4)、輕提示(路線C)、暫緩(狀態2 >24h)、定即刻通知(狀態1 <=24h)
+function evaluateCooldownEndAction(accId, type, now = getAccurateNow(), jobMs = null) {
     const cat = type === 'soldier' ? 'soldiers' : 'tech';
-    const thresholdMs = getJobTypeThresholdMs(type);
+    const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
+    const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const nowMs = now.getTime();
-    const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
 
-    // 無進行中隊列時先暫緩，待開新隊列時由 resolveCooldownPendingAfterTimerStart 補彈
-    if (activeEnds.length === 0) {
-        return { defer: true, deferUntilMs: null };
+    const curDate = store[accId]?.[dateKey];
+    const isFutureSlot = !!(curDate && !isNaN(curDate.getTime()) && curDate.getTime() > nowMs);
+    const isAlreadyConfirmedNext = !!(store[accId]?.[confKey] && isFutureSlot);
+    const isManuallyPickedNext = !!(store[accId]?.[manualKey] && isFutureSlot && (!jobMs || curDate.getTime() !== jobMs));
+
+    // 狀態 4：已經手動約咗下一段／已經 ✔ 已確認 -> 唔彈通知、唔響、唔入待辦
+    if (isAlreadyConfirmedNext || isManuallyPickedNext) {
+        return { mode: 'skip' };
     }
 
-    // 職位只可約 24 小時內：若隊列完結時間超過 24 小時，記錄準時踏入 24 小時嘅時間點再補彈
+    const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
+    // 狀態 3：無任何進行中隊列 -> 唔彈通知、唔響、唔入待辦
+    if (activeEnds.length === 0) {
+        return { mode: 'skip' };
+    }
+
+    // 路線 C：冷卻結束嗰刻，場上仲係職位到達前開落嘅「舊訓練／舊研究」，未開新隊列 -> 響 1 聲＋關閉即止，唔入待辦
+    if (jobMs && !hasNewQueueStartedForJob(accId, cat, jobMs)) {
+        return { mode: 'gentle_old_queue' };
+    }
+
+    // 狀態 2：有新進行中隊列，但剩餘超過 24 小時 -> 暫緩唔彈住，記住踏入 24 小時嗰刻補彈
     const enter24hMs = activeEnds[0] - 24 * 60 * 60 * 1000;
     if (nowMs < enter24hMs) {
-        return { defer: true, deferUntilMs: enter24hMs };
+        return { mode: 'defer', deferUntilMs: enter24hMs };
     }
 
-    if ((activeEnds[0] - nowMs) <= thresholdMs) {
-        return { defer: true, deferUntilMs: activeEnds[0] + 3 * 60 * 1000 };
-    }
-    return { defer: false, deferUntilMs: null };
+    // 狀態 1：有新進行中隊列，且剩餘 24 小時內 -> 一直響＋入待辦＋彈 Windows 通知
+    return { mode: 'alert' };
 }
 
 function buildCooldownEventPayload(accId, type, cdKey, nowMs) {
@@ -325,24 +355,26 @@ function buildCooldownEventPayload(accId, type, cdKey, nowMs) {
     };
 }
 
-// 開新士兵/科技計時後檢查：若早前曾暫緩過 T+10 冷卻通知，且現在已開長輪（> 30/60 分鐘），立刻補出推薦時段待辦
 function resolveCooldownPendingAfterTimerStart(accId, category) {
     if (category !== 'soldiers' && category !== 'tech') return null;
     const type = category === 'soldiers' ? 'soldier' : 'tech';
     const pending = getCooldownPending(accId, type);
     if (!pending) return null;
 
-    const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
     const now = getAccurateNow();
-    if (store[accId]?.[confKey] || isJobInCooldown(accId, type, now)) {
+    if (isJobInCooldown(accId, type, now)) {
         clearCooldownPending(accId, type);
         return null;
     }
 
-    const deferInfo = shouldDeferCooldownNotification(accId, type, now);
-    if (deferInfo.defer) {
-        if (deferInfo.deferUntilMs !== pending.deferUntilMs) {
-            pending.deferUntilMs = deferInfo.deferUntilMs;
+    const evalRes = evaluateCooldownEndAction(accId, type, now, null);
+    if (evalRes.mode === 'skip') {
+        clearCooldownPending(accId, type);
+        return null;
+    }
+    if (evalRes.mode === 'defer') {
+        if (evalRes.deferUntilMs !== pending.deferUntilMs) {
+            pending.deferUntilMs = evalRes.deferUntilMs;
             saveCooldownPendingState(false);
         }
         return null;
@@ -356,7 +388,7 @@ function resolveCooldownPendingAfterTimerStart(accId, category) {
     return evPayload;
 }
 
-// 若有另一條長隊列在進行，或踏入 24 小時預約期時由 tickTimers 補彈提醒
+// 踏入 24 小時預約期時由 tickTimers 準時補彈提醒（狀態 2 -> 狀態 1）
 function tickCooldownPendingNotifications(now = getAccurateNow()) {
     const nowMs = now.getTime();
     accounts.forEach(acc => {
@@ -364,23 +396,24 @@ function tickCooldownPendingNotifications(now = getAccurateNow()) {
             const pending = getCooldownPending(acc.id, type);
             if (!pending) return;
 
-            const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
-            if (store[acc.id]?.[confKey] || isJobInCooldown(acc.id, type, now)) {
+            if (isJobInCooldown(acc.id, type, now)) {
                 clearCooldownPending(acc.id, type);
                 return;
             }
 
             if (pending.deferUntilMs && nowMs >= pending.deferUntilMs) {
-                const deferInfo = shouldDeferCooldownNotification(acc.id, type, now);
-                if (!deferInfo.defer) {
+                const evalRes = evaluateCooldownEndAction(acc.id, type, now, null);
+                if (evalRes.mode === 'alert') {
                     clearCooldownPending(acc.id, type);
                     const evPayload = buildCooldownEventPayload(acc.id, type, pending.cdKey, nowMs);
                     if (typeof pushNotificationEvent === 'function') {
                         pushNotificationEvent(evPayload, true);
                     }
-                } else if (deferInfo.deferUntilMs !== pending.deferUntilMs) {
-                    pending.deferUntilMs = deferInfo.deferUntilMs;
+                } else if (evalRes.mode === 'defer' && evalRes.deferUntilMs !== pending.deferUntilMs) {
+                    pending.deferUntilMs = evalRes.deferUntilMs;
                     saveCooldownPendingState(false);
+                } else if (evalRes.mode === 'skip') {
+                    clearCooldownPending(acc.id, type);
                 }
             }
         });
@@ -395,6 +428,12 @@ function isJobInCooldown(accId, type, now = getAccurateNow()) {
     if (!jobDate || !isConf) return false;
     const diffMs = now.getTime() - jobDate.getTime();
     return diffMs >= 0 && diffMs < 10 * 60 * 1000;
+}
+
+function isInActiveHalfHourWindow(jDate, now = getAccurateNow()) {
+    if (!jDate || isNaN(jDate.getTime())) return false;
+    const elapsedMs = now.getTime() - jDate.getTime();
+    return elapsedMs >= 0 && elapsedMs < 30 * 60 * 1000;
 }
 
 function autoResolveJobCooldownTodos(accId, type) {
@@ -537,13 +576,19 @@ function openJobConflictModal({ accId, type, targetDate, conflicts, onProceed })
     modal.classList.add('open');
 }
 
+// 只有「✔ 已確認」、冷卻中、或 14:00～14:30 現時段保留期先受保護；「⏳ 待確認」（不論手動定自動）一律跟隊列刷新
 function autoSyncJobFromTimer(accId, type, endDate, forceSync = false) {
-    const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
     const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
+    const now = getAccurateNow();
 
-    if (!forceSync && (store[accId][confKey] || store[accId][manualKey] || isJobInCooldown(accId, type, getAccurateNow()))) {
+    if (!forceSync && (
+        store[accId][confKey] ||
+        isJobInCooldown(accId, type, now) ||
+        isInActiveHalfHourWindow(store[accId][dateKey], now)
+    )) {
         return;
     }
 
@@ -555,8 +600,33 @@ function autoSyncJobFromTimer(accId, type, endDate, forceSync = false) {
     store[accId][dateKey] = slot;
     store[accId][timeKey] = formatTimeHM(slot);
     store[accId][confKey] = false;
+    store[accId][manualKey] = false;
 
     if (typeof renderBellUI === 'function') renderBellUI(false);
+}
+
+// 新增／修改／刪除訓練或科技隊列後，同步刷新未確認（⏳ 待確認）的推薦時段
+function syncUnconfirmedJobAfterQueueChange(accId, type) {
+    const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
+    const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
+    const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
+    const cat = type === 'soldier' ? 'soldiers' : 'tech';
+    const now = getAccurateNow();
+
+    if (!store[accId]) return;
+    if (store[accId][confKey] || isJobInCooldown(accId, type, now) || isInActiveHalfHourWindow(store[accId][dateKey], now)) {
+        return;
+    }
+
+    const activeEnd = getLatestActiveCategoryEndDate(accId, cat);
+    if (activeEnd) {
+        autoSyncJobFromTimer(accId, type, activeEnd, true);
+    } else if (!store[accId][manualKey]) {
+        store[accId][timeKey] = '';
+        store[accId][dateKey] = null;
+        store[accId][confKey] = false;
+    }
 }
 
 function applyJobTimeDirect(accId, type, targetDate, confirmed) {
@@ -564,11 +634,15 @@ function applyJobTimeDirect(accId, type, targetDate, confirmed) {
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
     const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
+    const lastConfKey = type === 'soldier' ? 'soldierLastConfirmedJobMs' : 'techLastConfirmedJobMs';
 
     store[accId][timeKey] = formatTimeHM(targetDate);
     store[accId][dateKey] = targetDate;
     store[accId][confKey] = !!confirmed;
     store[accId][manualKey] = true;
+    if (confirmed && targetDate) {
+        store[accId][lastConfKey] = targetDate.getTime();
+    }
 
     if (confirmed) {
         autoResolveJobCooldownTodos(accId, type);
@@ -666,6 +740,7 @@ function toggleJobConfirm(accId, type) {
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
+    const lastConfKey = type === 'soldier' ? 'soldierLastConfirmedJobMs' : 'techLastConfirmedJobMs';
 
     const jDate = store[accId][dateKey];
     if (!jDate) {
@@ -682,6 +757,7 @@ function toggleJobConfirm(accId, type) {
     if (wasConfirmed) {
         store[accId][confKey] = false;
         store[accId][manualKey] = false;
+        store[accId][lastConfKey] = null;
         const cat = type === 'soldier' ? 'soldiers' : 'tech';
         const activeEndDate = getLatestActiveCategoryEndDate(accId, cat);
         if (activeEndDate) {
@@ -708,6 +784,7 @@ function toggleJobConfirm(accId, type) {
             conflicts,
             onProceed: () => {
                 store[accId][confKey] = true;
+                store[accId][lastConfKey] = jDate.getTime();
                 autoResolveJobCooldownTodos(accId, type);
                 if (typeof renderGrid === 'function') renderGrid();
                 if (typeof updateTimeline === 'function') updateTimeline(true);
@@ -719,6 +796,7 @@ function toggleJobConfirm(accId, type) {
     }
 
     store[accId][confKey] = true;
+    store[accId][lastConfKey] = jDate.getTime();
     autoResolveJobCooldownTodos(accId, type);
     if (typeof renderGrid === 'function') renderGrid();
     if (typeof updateTimeline === 'function') updateTimeline(true);
@@ -728,6 +806,8 @@ function toggleJobConfirm(accId, type) {
 
 function handleConflictPillClick(accId, type) {
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
+    const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const lastConfKey = type === 'soldier' ? 'soldierLastConfirmedJobMs' : 'techLastConfirmedJobMs';
     const jDate = store[accId][dateKey];
     if (!jDate) return;
 
@@ -743,7 +823,8 @@ function handleConflictPillClick(accId, type) {
         targetDate: jDate,
         conflicts,
         onProceed: () => {
-            store[accId][type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed'] = true;
+            store[accId][confKey] = true;
+            store[accId][lastConfKey] = jDate.getTime();
             autoResolveJobCooldownTodos(accId, type);
             if (typeof renderGrid === 'function') renderGrid();
             if (typeof updateTimeline === 'function') updateTimeline(true);
@@ -753,13 +834,14 @@ function handleConflictPillClick(accId, type) {
     });
 }
 
-// 過期解除鎖定；若有進行中隊列則自動刷新到下一輪推薦時段，否則保留原時段顯示「已解鎖」
+// 14:10 解鎖保留 14:00 顯示「已解鎖」；過埋 14:30 先結算刷新（無隊列則轉「無預約」）
 function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
     const nowMs = now.getTime();
     let changed = false;
 
     accounts.forEach(acc => {
         ['soldier', 'tech'].forEach(type => {
+            const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
             const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
             const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
             const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
@@ -770,9 +852,16 @@ function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
             if (!jDate || isNaN(jDate.getTime())) return;
 
             const elapsedMs = nowMs - jDate.getTime();
-            const isExpired = jConf ? (elapsedMs >= 10 * 60 * 1000) : (elapsedMs > 0);
 
-            if (isExpired) {
+            // 14:10 ～ 14:30：冷卻結束即刻解除鎖定，但保留 14:00 顯示「已解鎖」唔自動刷新
+            if (jConf && elapsedMs >= 10 * 60 * 1000 && elapsedMs < 30 * 60 * 1000) {
+                store[acc.id][confKey] = false;
+                store[acc.id][manualKey] = false;
+                changed = true;
+            }
+
+            // 14:30 之後（過埋現時約嘅 30 分鐘時段才結算）
+            if (elapsedMs >= 30 * 60 * 1000) {
                 if (store[acc.id][confKey]) {
                     store[acc.id][confKey] = false;
                     changed = true;
@@ -784,6 +873,10 @@ function unlockExpiredJobsIfNeeded(now = getAccurateNow()) {
                 const activeEnd = getLatestActiveCategoryEndDate(acc.id, cat);
                 if (activeEnd) {
                     autoSyncJobFromTimer(acc.id, type, activeEnd, true);
+                    changed = true;
+                } else if (store[acc.id][timeKey] || store[acc.id][dateKey]) {
+                    store[acc.id][timeKey] = '';
+                    store[acc.id][dateKey] = null;
                     changed = true;
                 }
             }
