@@ -1,5 +1,5 @@
 // ==========================================
-// NOTIFICATIONS.JS：鈴聲提示、輕提示與靜音桌面通知（T+0 職位持久響鬧、圖2風格推薦時段、防覆蓋進行中隊列、士兵反推、自動銷案）
+// NOTIFICATIONS.JS：鈴聲提示（響1聲 vs 一直響）、待辦生命週期、彈窗兩步曲與自動銷案
 // ==========================================
 let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
@@ -8,9 +8,11 @@ const activeJobAlarmRings = new Map();
 
 function isNonTodoCategory(category) {
     return category === 'event_alarm' ||
-        category === 'job_soldier' ||
-        category === 'job_tech' ||
-        category === 'wait_job';
+        category === 'wait_job' ||
+        category === 'job_gentle_soldier' ||
+        category === 'job_gentle_tech' ||
+        category === 'cooldown_gentle_soldier' ||
+        category === 'cooldown_gentle_tech';
 }
 
 function getJobRingKey(accId, jType) {
@@ -204,16 +206,10 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 silent: true
             });
 
+            // 響 1 聲嘅過渡通知：點落去只關閉通知唔遮畫面，唔強行拉起網頁或開彈窗
             if (isGentle) {
-                setTimeout(() => {
-                    try { n.close(); } catch (e) {}
-                }, 8000);
                 n.onclick = () => {
-                    try { window.focus(); } catch (e) {}
-                    n.close();
-                    if (notifPayload) {
-                        setTimeout(() => openQuickNotifModal(notifPayload), 60);
-                    }
+                    try { n.close(); } catch (e) {}
                 };
                 return;
             }
@@ -272,7 +268,7 @@ function testAlarm() {
     sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒（點擊通知即彈手打視窗）', msg, evObj.id, '', evObj, false);
 }
 
-// 待辦清單（活動 / T+0 職位 / 等職位輕提示 唔入待辦；只留計時器與 T+10 冷卻接力）
+// 待辦清單（只入要一直響同待處理項目；活動 / 過渡響1聲輕提示 均唔入待辦）
 function loadNotifHistory() {
     try {
         const raw = localStorage.getItem(NOTIF_HISTORY_KEY);
@@ -334,21 +330,16 @@ function initNotifCloudSync() {
 function pushNotificationEvent(eventObj, shouldAlert = true) {
     if (!eventObj || !eventObj.id) return;
 
-    // 活動開打 / T+0 職位已到 / 等職位輕提示：全部唔入待辦清單
+    // 活動開打 / 過渡響 1 聲提示（wait_job、job_gentle_*、cooldown_gentle_*）：唔入待辦清單
     if (isNonTodoCategory(eventObj.category)) {
         if (shouldAlert) {
-            const isGentle = !!eventObj.gentle || eventObj.category === 'wait_job';
-            if (eventObj.category === 'job_soldier' || eventObj.category === 'job_tech') {
-                const pAcc = eventObj.accId || inferAccIdFromMessage(eventObj.message);
-                const jType = eventObj.category === 'job_soldier' ? 'soldier' : 'tech';
-                registerJobAlarmRing(pAcc, jType);
-            }
+            const isGentle = !!eventObj.gentle || eventObj.category !== 'event_alarm';
             if (isGentle) {
                 playSingleChime();
             } else {
                 startRinging();
             }
-            const titleText = eventObj.title || (eventObj.category === 'event_alarm' ? '⚔️ 活動鬧鐘提醒' : '🏛️ 職位時間已到');
+            const titleText = eventObj.title || (eventObj.category === 'event_alarm' ? '⚔️ 活動鬧鐘提醒' : '🏛️ 職位提醒');
             sendDesktopNotification(titleText, eventObj.message, eventObj.id, eventObj.icon || '', eventObj, isGentle);
         }
         return;
@@ -374,13 +365,17 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
     renderBellUI(false);
 
     if (shouldAlert) {
+        if (record.category === 'job_soldier' || record.category === 'job_tech') {
+            const jType = record.category === 'job_soldier' ? 'soldier' : 'tech';
+            registerJobAlarmRing(record.accId, jType);
+        }
         startRinging();
         const titleText = eventObj.title || '⏰ 遊戲鬧鐘提醒';
         sendDesktopNotification(titleText, record.message, record.id, record.icon || '', record, false);
     }
 }
 
-// 開新計時或確認職位時，自動幫對應項目銷案（標記已完成）
+// 開新計時或確認職位時，自動幫對應項目銷案（同步本地＋Firebase＋停聲）
 function autoResolveTodosForAction(accId, categories, itemId = null) {
     const catList = Array.isArray(categories) ? categories : [categories];
 
@@ -496,7 +491,26 @@ function parseTodoNumber(rawVal) {
     return Math.max(0, parseInt(digits, 10) || 0);
 }
 
+function onQuickInputFocus(inputEl) {
+    const initVal = inputEl.value;
+    inputEl.dataset.justFocused = '1';
+    inputEl.select();
+    requestAnimationFrame(() => {
+        if (document.activeElement === inputEl && inputEl.value === initVal) {
+            inputEl.select();
+        }
+    });
+}
+
+function onQuickInputMouseUp(event, inputEl) {
+    if (inputEl.dataset.justFocused === '1') {
+        delete inputEl.dataset.justFocused;
+        event.preventDefault();
+    }
+}
+
 function handleTodoNumberInput(event, inputEl, field, nextIdStr) {
+    delete inputEl.dataset.justFocused;
     const halfWidth = String(inputEl.value).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     let clean = halfWidth.replace(/\D/g, '').slice(0, 2);
     if (field === 'h' && Number(clean) > 23) clean = '23';
@@ -567,7 +581,6 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
         ? list.find(it => String(it.id) === String(itemId))
         : null;
 
-    // 若指定列隊目前仍在倒數中，改搵其他空閒列隊；絕對唔覆蓋進行中嘅計時器
     if (target && target.endTime && target.endTime.getTime() > nowMs) {
         target = list.find(it => !it.endTime || it.endTime.getTime() <= nowMs) || null;
     } else if (!target) {
@@ -585,7 +598,8 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
 
     if (typeof startTimer === 'function') {
         const startRes = startTimer(accId, category, target.id, {
-            skipCooldownResolve: !!options.skipCooldownResolve
+            skipCooldownResolve: !!options.skipCooldownResolve,
+            fromTodo: true
         });
         if (startRes && startRes.resolvedCooldownEvent) {
             resolvedCooldownEvent = startRes.resolvedCooldownEvent;
@@ -593,6 +607,7 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
     } else {
         const endDate = new Date(nowMs + totalMs);
         target.endTime = endDate;
+        target.startedAt = nowMs;
         if (category === 'soldiers' && typeof autoSyncJobFromTimer === 'function') {
             autoSyncJobFromTimer(accId, 'soldier', endDate);
         }
@@ -606,7 +621,10 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
 
     const notifItem = notifHistory.find(n => n.id === notifId);
     if (notifItem) notifItem.unread = false;
-    autoResolveTodosForAction(accId, [category], target.id);
+    const resolveCats = category === 'soldiers'
+        ? ['soldiers', 'job_soldier']
+        : (category === 'tech' ? ['tech', 'job_tech'] : [category]);
+    autoResolveTodosForAction(accId, resolveCats, target.id);
 
     saveNotifHistory(false);
     renderBellUI(true);
@@ -619,10 +637,19 @@ function submitTodoCustomRound(idx, notifId, accId, category, itemId) {
     const d = parseTodoNumber(document.getElementById(`todo_d_${idx}`)?.value);
     const h = parseTodoNumber(document.getElementById(`todo_h_${idx}`)?.value);
     const m = parseTodoNumber(document.getElementById(`todo_m_${idx}`)?.value);
-    startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m);
+    const timerCat = category === 'job_soldier' ? 'soldiers' : (category === 'job_tech' ? 'tech' : category);
+    const res = startNewRoundFromTodo(notifId, accId, timerCat, itemId, d, h, m);
+
+    // 若由待辦清單入完新一輪時職位冷卻已經好咗，關閉下拉並即時入第 2 步約職位視窗
+    if (res && res.started && res.resolvedCooldownEvent) {
+        const drop = document.getElementById('notifDropdown');
+        if (drop) drop.classList.remove('open');
+        setTimeout(() => {
+            openQuickNotifModal(res.resolvedCooldownEvent, '✅ 已開新一輪！推薦預約');
+        }, 80);
+    }
 }
 
-// 待辦區：士兵未約職位時即時試揀時段反推
 function fillTodoReverseInputs(idx, d, h, m) {
     const dEl = document.getElementById(`todo_d_${idx}`);
     const hEl = document.getElementById(`todo_h_${idx}`);
@@ -804,7 +831,12 @@ function startQuickPreset(d, h, m) {
     const { id, accId, category, itemId } = activeQuickNotifPayload;
     const timerCat = category === 'job_soldier' ? 'soldiers' : (category === 'job_tech' ? 'tech' : category);
     closeQuickNotifModal();
-    startNewRoundFromTodo(id, accId, timerCat, itemId, d, h, m);
+    const res = startNewRoundFromTodo(id, accId, timerCat, itemId, d, h, m);
+    if (res && res.started && res.resolvedCooldownEvent) {
+        setTimeout(() => {
+            openQuickNotifModal(res.resolvedCooldownEvent, '✅ 已開新一輪！推薦預約');
+        }, 80);
+    }
 }
 
 function toggleQuickEventTz() {
@@ -954,7 +986,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         return;
     }
 
-    // 類型 2：T+10 冷卻結束通知（圖 2 風格日曆／時間高亮 + 緊湊下拉）
+    // 類型 2：T+10 冷卻結束通知（第 2 步：約下一段職位）
     if (cat === 'cooldown_soldier' || cat === 'cooldown_tech') {
         const jType = cat.includes('soldier') ? 'soldier' : 'tech';
         const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
@@ -1002,7 +1034,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         return;
     }
 
-    // 類型 3：士兵／科技／大師／沐光計時器（含 T+0 職位已到直接開新一輪、及士兵反推）
+    // 類型 3：士兵／科技／大師／沐光計時器（含路線 A 職位到了直接先開新一輪、及士兵反推）
     const isJobStart = (cat === 'job_soldier' || cat === 'job_tech');
     const timerCat = cat === 'job_soldier' ? 'soldiers' : (cat === 'job_tech' ? 'tech' : cat);
 
@@ -1015,7 +1047,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     const defDur = getDefaultDurationForCategory(accId, timerCat, eventObj.itemId);
     const hasIdleSlot = hasAnyIdleSlotInCategory(accId, timerCat);
 
-    // 士兵反推提示（只限 soldiers 完結；T+0 剛上 Buff 或 科技 均不做反推）
+    // 士兵反推提示（只限 soldiers 完結；職位已到開練或科技均不做反推）
     let soldierReverseHtml = '';
     if (timerCat === 'soldiers' && !isJobStart) {
         const now = getAccurateNow();
@@ -1095,7 +1127,8 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
                 <div class="quick-unit-box">
                     <input type="text" inputmode="numeric" class="quick-num-input" id="quick_d" value="${defDur.d}" maxlength="2"
                         ${!hasIdleSlot ? 'disabled' : ''}
-                        onfocus="this.select()"
+                        onfocus="onQuickInputFocus(this)"
+                        onmouseup="onQuickInputMouseUp(event, this)"
                         onkeydown="handleQuickTimerArrowNav(event, null, 'quick_h')"
                         oninput="handleTodoNumberInput(event, this, 'd', 'quick_h')">
                     <span class="quick-unit-label">天</span>
@@ -1103,7 +1136,8 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
                 <div class="quick-unit-box">
                     <input type="text" inputmode="numeric" class="quick-num-input" id="quick_h" value="${formatPad(defDur.h)}" maxlength="2"
                         ${!hasIdleSlot ? 'disabled' : ''}
-                        onfocus="this.select()"
+                        onfocus="onQuickInputFocus(this)"
+                        onmouseup="onQuickInputMouseUp(event, this)"
                         onkeydown="handleQuickTimerArrowNav(event, 'quick_d', 'quick_m')"
                         oninput="handleTodoNumberInput(event, this, 'h', 'quick_m')">
                     <span class="quick-unit-label">時</span>
@@ -1111,7 +1145,8 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
                 <div class="quick-unit-box">
                     <input type="text" inputmode="numeric" class="quick-num-input" id="quick_m" value="${formatPad(defDur.m)}" maxlength="2"
                         ${!hasIdleSlot ? 'disabled' : ''}
-                        onfocus="this.select()"
+                        onfocus="onQuickInputFocus(this)"
+                        onmouseup="onQuickInputMouseUp(event, this)"
                         onkeydown="handleQuickTimerArrowNav(event, 'quick_h', null)"
                         oninput="handleTodoNumberInput(event, this, 'm', null)">
                     <span class="quick-unit-label">分</span>
@@ -1271,7 +1306,7 @@ function renderBellUI(forceRebuild = false) {
     if (!listEl) return;
 
     const activeEl = document.activeElement;
-    if (!forceRebuild && activeEl && listEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT')) {
+    if (!forceRebuild && activeEl && listEl.contains(activeEl)) {
         return;
     }
 
@@ -1295,8 +1330,13 @@ function renderBellUI(forceRebuild = false) {
         let cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️|🏆)\s*/g, ' ').replace(/\s+/g, ' ').trim();
         let renewControlHtml = '';
 
-        if (item.unread && accId && ['soldiers', 'tech', 'master', 'sunlight'].includes(item.category)) {
-            const defDur = getDefaultDurationForCategory(accId, item.category, item.itemId);
+        const isTimerOrJobStartTodo = ['soldiers', 'tech', 'master', 'sunlight', 'job_soldier', 'job_tech'].includes(item.category);
+        const todoTimerCat = item.category === 'job_soldier'
+            ? 'soldiers'
+            : (item.category === 'job_tech' ? 'tech' : item.category);
+
+        if (item.unread && accId && isTimerOrJobStartTodo) {
+            const defDur = getDefaultDurationForCategory(accId, todoTimerCat, item.itemId);
             const defD = defDur.d;
             const defH = defDur.h;
             const defM = defDur.m;
@@ -1331,7 +1371,7 @@ function renderBellUI(forceRebuild = false) {
             }
 
             let presetBtns = '';
-            if (item.category === 'master') {
+            if (todoTimerCat === 'master') {
                 presetBtns = `
                     <div class="todo-presets">
                         <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 0, 0, 10)">10分</button>
@@ -1342,7 +1382,7 @@ function renderBellUI(forceRebuild = false) {
                         <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 5, 0, 0)">5天</button>
                     </div>
                 `;
-            } else if (item.category === 'sunlight') {
+            } else if (todoTimerCat === 'sunlight') {
                 presetBtns = `
                     <div class="todo-presets">
                         <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'sunlight', ${itemIdArg}, 0, 8, 0)">▶ 8小時整</button>
@@ -1356,15 +1396,18 @@ function renderBellUI(forceRebuild = false) {
                     <div class="todo-renew-row">
                         <span style="font-weight:700;">🔄 下一輪：</span>
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="todo-mini-input" id="todo_d_${idx}" value="${defD}" maxlength="2"
-                            onfocus="this.select()"
+                            onfocus="onQuickInputFocus(this)"
+                            onmouseup="onQuickInputMouseUp(event, this)"
                             onkeydown="handleTodoArrowNav(event, null, 'todo_h_${idx}', ${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})"
                             oninput="handleTodoNumberInput(event, this, 'd', 'todo_h_${idx}')">天
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="todo-mini-input" id="todo_h_${idx}" value="${formatPad(defH)}" maxlength="2"
-                            onfocus="this.select()"
+                            onfocus="onQuickInputFocus(this)"
+                            onmouseup="onQuickInputMouseUp(event, this)"
                             onkeydown="handleTodoArrowNav(event, 'todo_d_${idx}', 'todo_m_${idx}', ${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})"
                             oninput="handleTodoNumberInput(event, this, 'h', 'todo_m_${idx}')">時
                         <input type="text" inputmode="numeric" pattern="[0-9]*" class="todo-mini-input" id="todo_m_${idx}" value="${formatPad(defM)}" maxlength="2"
-                            onfocus="this.select()"
+                            onfocus="onQuickInputFocus(this)"
+                            onmouseup="onQuickInputMouseUp(event, this)"
                             onkeydown="handleTodoArrowNav(event, 'todo_h_${idx}', null, ${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})"
                             oninput="handleTodoNumberInput(event, this, 'm', null)">分
                         <button class="btn-todo-start" onclick="submitTodoCustomRound(${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})">▶ 開始</button>
