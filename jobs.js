@@ -322,9 +322,15 @@ function evaluateCooldownEndAction(accId, type, now = getAccurateNow(), jobMs = 
         return { mode: 'skip' };
     }
 
-    // 路線 C：冷卻結束嗰刻，場上仲係職位到達前開落嘅「舊訓練／舊研究」，未開新隊列 -> 響 1 聲＋關閉即止，唔入待辦
+    // 路線 C：冷卻結束嗰刻，場上仲係職位到達前開落嘅「舊訓練／舊研究」；
+    // 若該舊隊列喺當前職位時段（jobMs + 30 分鐘）之內完，仲食到今次 Buff -> 響 1 聲輕提示；
+    // 若過咗 jobMs + 30 分鐘先完（例如 15:00 先完），食唔到今次 Buff -> 照樣一直響＋入待辦叫約下一輪
     if (jobMs && !hasNewQueueStartedForJob(accId, cat, jobMs)) {
-        return { mode: 'gentle_old_queue' };
+        const slotEndMs = jobMs + 30 * 60 * 1000;
+        const hasQueueAfterSlot = activeEnds.some(endMs => endMs > slotEndMs);
+        if (!hasQueueAfterSlot) {
+            return { mode: 'gentle_old_queue' };
+        }
     }
 
     // 狀態 2：有新進行中隊列，但剩餘超過 24 小時 -> 暫緩唔彈住，記住踏入 24 小時嗰刻補彈
