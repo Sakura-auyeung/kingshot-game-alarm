@@ -1,10 +1,11 @@
 // ==========================================
-// NOTIFICATIONS.JS：鈴聲提示（響1聲 vs 一直響）、待辦生命週期、彈窗兩步曲與自動銷案
+// NOTIFICATIONS.JS：鈴聲提示（響1聲 vs 一直響）、簡化版待辦（點擊開 Popup）、彈窗兩步曲與自動銷案
 // ==========================================
 let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
 let quickEventModalTz = 'UTC';
 const activeJobAlarmRings = new Map();
+const gentleSystemNotifications = [];
 
 function isNonTodoCategory(category) {
     return category === 'event_alarm' ||
@@ -192,30 +193,53 @@ function requestDesktopNotificationPermission() {
     }
 }
 
+function closeSystemNotificationsById(notifId) {
+    if (!notifId || !Array.isArray(activeSystemNotifications)) return;
+    for (let i = activeSystemNotifications.length - 1; i >= 0; i--) {
+        const sysN = activeSystemNotifications[i];
+        if (sysN && sysN._notifId === notifId) {
+            activeSystemNotifications.splice(i, 1);
+            try { sysN.close(); } catch (e) {}
+        }
+    }
+}
+
 function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPayload = null, isGentle = false) {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'granted') {
         try {
             const resolvedIcon = resolveNotifIconUrl(iconUrl);
+            const resolvedTag = tagId || `alarm_${Date.now()}`;
             const n = new Notification(title, {
                 body: body,
                 icon: resolvedIcon,
-                tag: tagId || `alarm_${Date.now()}`,
+                tag: resolvedTag,
                 renotify: true,
-                requireInteraction: !isGentle,
+                requireInteraction: true,
                 silent: true
             });
 
-            // 響 1 聲嘅過渡通知：點落去只關閉通知唔遮畫面，唔強行拉起網頁或開彈窗
+            // 響 1 聲嘅過渡通知：必定彈出 Windows 框，點落去只關閉通知，唔跳頁、唔開彈窗、亦唔蓋過其他響鬧
             if (isGentle) {
+                gentleSystemNotifications.push(n);
+                const cleanupGentle = () => {
+                    const idx = gentleSystemNotifications.indexOf(n);
+                    if (idx !== -1) gentleSystemNotifications.splice(idx, 1);
+                };
+                n.onclose = cleanupGentle;
                 n.onclick = () => {
+                    cleanupGentle();
                     try { n.close(); } catch (e) {}
                 };
                 return;
             }
 
+            n._notifId = resolvedTag;
+            n._accId = notifPayload?.accId || inferAccIdFromMessage(body);
+            n._category = notifPayload?.category || '';
             activeSystemNotifications.push(n);
 
+            // 撳右上角「✕」或「關閉」只收埋框，未處理之前維持響鬧檢查
             n.onclose = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
@@ -224,6 +248,7 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 }
             };
 
+            // 撳通知中間內容：停聲、聚焦網頁並打開對應 Popup
             n.onclick = () => {
                 const idx = activeSystemNotifications.indexOf(n);
                 if (idx !== -1) activeSystemNotifications.splice(idx, 1);
@@ -234,7 +259,7 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 }
                 stopRinging();
                 try { window.focus(); } catch (e) {}
-                n.close();
+                try { n.close(); } catch (e) {}
                 if (notifPayload) {
                     setTimeout(() => openQuickNotifModal(notifPayload), 60);
                 }
@@ -335,7 +360,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
         if (shouldAlert) {
             const isGentle = !!eventObj.gentle || eventObj.category !== 'event_alarm';
             if (isGentle) {
-                playSingleChime();
+                if (!ringInterval) playSingleChime();
             } else {
                 startRinging();
             }
@@ -375,7 +400,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
     }
 }
 
-// 開新計時或確認職位時，自動幫對應項目銷案（同步本地＋Firebase＋停聲）
+// 開新計時或確認職位時，自動幫對應項目銷案（同步本地＋Firebase＋關 Windows 通知＋停聲）
 function autoResolveTodosForAction(accId, categories, itemId = null) {
     const catList = Array.isArray(categories) ? categories : [categories];
 
@@ -399,6 +424,16 @@ function autoResolveTodosForAction(accId, categories, itemId = null) {
         n.unread = false;
         changed = true;
     });
+
+    if (Array.isArray(activeSystemNotifications) && activeSystemNotifications.length > 0) {
+        for (let i = activeSystemNotifications.length - 1; i >= 0; i--) {
+            const sysN = activeSystemNotifications[i];
+            if (sysN && sysN._accId === accId && catList.includes(sysN._category)) {
+                activeSystemNotifications.splice(i, 1);
+                try { sysN.close(); } catch (e) {}
+            }
+        }
+    }
 
     if (changed) {
         saveNotifHistory(false);
@@ -428,6 +463,14 @@ function toggleTodoDone(notifId) {
     const item = notifHistory.find(n => n.id === notifId);
     if (!item) return;
     item.unread = !item.unread;
+    if (!item.unread) {
+        if (item.category === 'job_soldier' || item.category === 'job_tech') {
+            const accId = item.accId || inferAccIdFromMessage(item.message);
+            const jType = item.category === 'job_soldier' ? 'soldier' : 'tech';
+            activeJobAlarmRings.delete(getJobRingKey(accId, jType));
+        }
+        closeSystemNotificationsById(notifId);
+    }
     saveNotifHistory(false);
     renderBellUI(true);
     if (!hasActiveRingingReason()) stopRinging();
@@ -436,6 +479,12 @@ function toggleTodoDone(notifId) {
 function markAllNotifsRead() {
     notifHistory.forEach(n => { n.unread = false; });
     activeJobAlarmRings.clear();
+    if (Array.isArray(activeSystemNotifications)) {
+        while (activeSystemNotifications.length > 0) {
+            const sysN = activeSystemNotifications.pop();
+            try { sysN.close(); } catch (e) {}
+        }
+    }
     saveNotifHistory(false);
     renderBellUI(true);
     if (!hasActiveRingingReason()) stopRinging();
@@ -530,21 +579,6 @@ function handleTodoNumberInput(event, inputEl, field, nextIdStr) {
     }
 }
 
-function handleTodoArrowNav(event, prevIdStr, nextIdStr, idx, notifId, accId, category, itemId) {
-    if (event.key === 'ArrowLeft' && prevIdStr) {
-        event.preventDefault();
-        const prevEl = document.getElementById(prevIdStr);
-        if (prevEl) { prevEl.focus(); prevEl.select(); }
-    } else if (event.key === 'ArrowRight' && nextIdStr) {
-        event.preventDefault();
-        const nextEl = document.getElementById(nextIdStr);
-        if (nextEl) { nextEl.focus(); nextEl.select(); }
-    } else if (event.key === 'Enter') {
-        event.preventDefault();
-        submitTodoCustomRound(idx, notifId, accId, category, itemId);
-    }
-}
-
 function hasAnyIdleSlotInCategory(accId, category) {
     const rawList = store[accId]?.[category];
     const list = Array.isArray(rawList) ? rawList : (rawList ? Object.values(rawList).filter(Boolean) : []);
@@ -633,93 +667,6 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
     return { started: true, resolvedCooldownEvent };
 }
 
-function submitTodoCustomRound(idx, notifId, accId, category, itemId) {
-    const d = parseTodoNumber(document.getElementById(`todo_d_${idx}`)?.value);
-    const h = parseTodoNumber(document.getElementById(`todo_h_${idx}`)?.value);
-    const m = parseTodoNumber(document.getElementById(`todo_m_${idx}`)?.value);
-    const timerCat = category === 'job_soldier' ? 'soldiers' : (category === 'job_tech' ? 'tech' : category);
-    const res = startNewRoundFromTodo(notifId, accId, timerCat, itemId, d, h, m);
-
-    // 若由待辦清單入完新一輪時職位冷卻已經好咗，關閉下拉並即時入第 2 步約職位視窗
-    if (res && res.started && res.resolvedCooldownEvent) {
-        const drop = document.getElementById('notifDropdown');
-        if (drop) drop.classList.remove('open');
-        setTimeout(() => {
-            openQuickNotifModal(res.resolvedCooldownEvent, '✅ 已開新一輪！推薦預約');
-        }, 80);
-    }
-}
-
-function fillTodoReverseInputs(idx, d, h, m) {
-    const dEl = document.getElementById(`todo_d_${idx}`);
-    const hEl = document.getElementById(`todo_h_${idx}`);
-    const mEl = document.getElementById(`todo_m_${idx}`);
-    if (dEl) dEl.value = String(d);
-    if (hEl) hEl.value = formatPad(h);
-    if (mEl) {
-        mEl.value = formatPad(m);
-        mEl.focus();
-        mEl.select();
-    }
-}
-
-function onTodoReverseJobChange(idx, accId, timeStr) {
-    const hintEl = document.getElementById(`todo_rev_hint_${idx}`);
-    if (!hintEl) return;
-    if (!timeStr || typeof parseJobSlotTimeToDate !== 'function' || typeof getSoldierReversePlan !== 'function') {
-        hintEl.innerHTML = '';
-        return;
-    }
-
-    const slotDate = parseJobSlotTimeToDate(timeStr);
-    const revPlan = slotDate ? getSoldierReversePlan(accId, slotDate) : null;
-    if (!revPlan) {
-        hintEl.innerHTML = `<div class="reverse-hint-bar wait">⏳ 距離 ${escapeAttr(timeStr)} 不足 30 分鐘，等上 Buff 先開練即可</div>`;
-        return;
-    }
-
-    hintEl.innerHTML = `
-        <div class="reverse-hint-bar stacked">
-            <div class="reverse-hint-top">🎯 趕 ${revPlan.jobTimeHM} 職位：</div>
-            <div class="reverse-hint-bottom">
-                <span>建議練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
-                <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
-            </div>
-        </div>
-    `;
-}
-
-// 在待辦區切換下拉時段時，即時同步預覽到職位區（未鎖定狀態下）
-function onTodoJobSelectChange(accId, jType, timeStr) {
-    if (!store[accId]) return;
-    const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
-    const dateKey = jType === 'soldier' ? 'soldierJobDate' : 'techJobDate';
-    const confKey = jType === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
-    const manualKey = jType === 'soldier' ? 'soldierJobManual' : 'techJobManual';
-
-    if (store[accId][confKey]) return;
-
-    if (!timeStr) {
-        store[accId][timeKey] = '';
-        store[accId][dateKey] = null;
-        store[accId][manualKey] = false;
-    } else {
-        const [h, m] = timeStr.split(':').map(Number);
-        const d = getAccurateNow();
-        d.setHours(h, m, 0, 0);
-        if (d.getTime() < getAccurateNow().getTime() - 10 * 60 * 1000) {
-            d.setDate(d.getDate() + 1);
-        }
-        store[accId][timeKey] = formatTimeHM(d);
-        store[accId][dateKey] = d;
-        store[accId][manualKey] = true;
-    }
-
-    if (typeof renderGrid === 'function') renderGrid();
-    if (typeof updateTimeline === 'function') updateTimeline(true);
-    if (typeof saveState === 'function') saveState();
-}
-
 function confirmJobFromTodo(notifId, accId, jType, timeStr) {
     if (!timeStr) {
         alert('請先選擇預約時段！');
@@ -745,12 +692,24 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
     }
 }
 
-function submitTodoJobConfirm(idx, notifId, accId, jType) {
-    const sel = document.getElementById(`todo_job_sel_${idx}`);
-    confirmJobFromTodo(notifId, accId, jType, sel ? sel.value : '');
+// 簡化版待辦：撳待辦清單項目 -> 停聲、關閉對應桌面彈窗、收起清單並打開 Popup
+function openTodoModalFromItem(notifId) {
+    const item = notifHistory.find(n => n && n.id === notifId);
+    if (!item) return;
+    ensureAudioContextUnlocked();
+    if (item.category === 'job_soldier' || item.category === 'job_tech') {
+        const accId = item.accId || inferAccIdFromMessage(item.message);
+        const jType = item.category === 'job_soldier' ? 'soldier' : 'tech';
+        activeJobAlarmRings.delete(getJobRingKey(accId, jType));
+    }
+    closeSystemNotificationsById(notifId);
+    stopRinging();
+    const drop = document.getElementById('notifDropdown');
+    if (drop) drop.classList.remove('open');
+    openQuickNotifModal(item);
 }
 
-// --- 點擊 Windows 桌面通知後彈出快速手打視窗 ---
+// --- 點擊 Windows 通知或待辦項目後彈出統一處理視窗（Popup） ---
 function closeQuickNotifModal() {
     if (activeQuickNotifPayload && (activeQuickNotifPayload.category === 'job_soldier' || activeQuickNotifPayload.category === 'job_tech')) {
         const accId = activeQuickNotifPayload.accId || inferAccIdFromMessage(activeQuickNotifPayload.message);
@@ -1035,7 +994,7 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         return;
     }
 
-    // 類型 3：士兵／科技／大師／沐光計時器（含路線 A 職位到了直接先開新一輪、及士兵反推）
+    // 類型 3：士兵／科技／大師／沐光計時器（含職位到了直接先開新一輪、及士兵反推）
     const isJobStart = (cat === 'job_soldier' || cat === 'job_tech');
     const timerCat = cat === 'job_soldier' ? 'soldiers' : (cat === 'job_tech' ? 'tech' : cat);
 
@@ -1247,6 +1206,11 @@ function saveQuickNotifModal() {
         const accId = payload.accId || inferAccIdFromMessage(payload.message);
         const sel = document.getElementById('quick_job_sel');
         const val = sel ? sel.value : '';
+        if (!val) {
+            alert('請先選擇預約時段！');
+            if (sel) sel.focus();
+            return;
+        }
         closeQuickNotifModal();
         confirmJobFromTodo(payload.id, accId, jType, val);
         return;
@@ -1312,170 +1276,35 @@ function renderBellUI(forceRebuild = false) {
 
     if (!listEl) return;
 
-    const activeEl = document.activeElement;
-    if (!forceRebuild && activeEl && listEl.contains(activeEl)) {
-        return;
-    }
-
     if (notifHistory.length === 0) {
         listEl.innerHTML = `<div style="text-align:center; color:#A38E7D; padding:24px 10px; font-size:14px;">待辦清單已全部完成 🎉</div>`;
         return;
     }
 
-    const now = getAccurateNow();
-
-    listEl.innerHTML = notifHistory.map((item, idx) => {
+    listEl.innerHTML = notifHistory.map((item) => {
         const safeId = escapeAttr(item.id);
         const accId = item.accId || inferAccIdFromMessage(item.message);
-        const itemIdArg = (item.itemId !== null && item.itemId !== undefined && item.itemId !== '')
-            ? `'${escapeAttr(String(item.itemId))}'`
-            : 'null';
         const bigEmoji = getCategoryEmoji(item.category, item.message);
         const leadingIconHtml = item.icon
             ? `<img class="todo-event-icon" src="${escapeAttr(item.icon)}" alt="">`
             : `<span class="todo-big-emoji">${bigEmoji}</span>`;
-        let cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️|🏆)\s*/g, ' ').replace(/\s+/g, ' ').trim();
-        let renewControlHtml = '';
-
-        const isTimerOrJobStartTodo = ['soldiers', 'tech', 'master', 'sunlight', 'job_soldier', 'job_tech'].includes(item.category);
-        const todoTimerCat = item.category === 'job_soldier'
-            ? 'soldiers'
-            : (item.category === 'job_tech' ? 'tech' : item.category);
-
-        if (item.unread && accId && isTimerOrJobStartTodo) {
-            const defDur = getDefaultDurationForCategory(accId, todoTimerCat, item.itemId);
-            const defD = defDur.d;
-            const defH = defDur.h;
-            const defM = defDur.m;
-
-            let soldierHintHtml = '';
-            if (item.category === 'soldiers') {
-                const waitJob = typeof getWaitJobForTimerEnd === 'function' ? getWaitJobForTimerEnd(accId, 'soldiers', now) : null;
-                const revPlan = typeof getSoldierReversePlan === 'function' ? getSoldierReversePlan(accId, null, now) : null;
-                if (waitJob) {
-                    soldierHintHtml = `<div class="reverse-hint-bar wait">⏳ 等緊 ${waitJob.timeStr} 職位開練</div>`;
-                } else if (revPlan) {
-                    soldierHintHtml = `
-                        <div class="reverse-hint-bar stacked">
-                            <div class="reverse-hint-top">🎯 趕 ${revPlan.jobTimeHM} 職位（${revPlan.confirmed ? '已確認' : '待確認'}）：</div>
-                            <div class="reverse-hint-bottom">
-                                <span>建議練 <strong class="reverse-range-strong">${revPlan.rangeText}</strong></span>
-                                <button type="button" class="btn-fill-reverse" onclick="fillTodoReverseInputs(${idx}, ${revPlan.fillD}, ${revPlan.fillH}, ${revPlan.fillM})">填入（前5分）</button>
-                            </div>
-                        </div>
-                    `;
-                } else if (typeof generateFutureJobOptions === 'function') {
-                    soldierHintHtml = `
-                        <div class="todo-reverse-row">
-                            <span>試揀搶到時段：</span>
-                            <select class="todo-time-select" id="todo_rev_sel_${idx}" onchange="onTodoReverseJobChange(${idx}, '${accId}', this.value)">
-                                ${generateFutureJobOptions('', '選擇時段反推')}
-                            </select>
-                        </div>
-                        <div id="todo_rev_hint_${idx}"></div>
-                    `;
-                }
-            }
-
-            let presetBtns = '';
-            if (todoTimerCat === 'master') {
-                presetBtns = `
-                    <div class="todo-presets">
-                        <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 0, 0, 10)">10分</button>
-                        <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 0, 2, 0)">2時</button>
-                        <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 0, 10, 0)">10時</button>
-                        <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 0, 23, 0)">23時</button>
-                        <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 3, 0, 0)">3天</button>
-                        <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'master', ${itemIdArg}, 5, 0, 0)">5天</button>
-                    </div>
-                `;
-            } else if (todoTimerCat === 'sunlight') {
-                presetBtns = `
-                    <div class="todo-presets">
-                        <button class="btn-todo-preset" onclick="startNewRoundFromTodo('${safeId}', '${accId}', 'sunlight', ${itemIdArg}, 0, 8, 0)">▶ 8小時整</button>
-                    </div>
-                `;
-            }
-
-            renewControlHtml = `
-                <div class="todo-renew-box" id="todo_box_${idx}">
-                    ${soldierHintHtml}
-                    <div class="todo-renew-row">
-                        <span style="font-weight:700;">🔄 下一輪：</span>
-                        <input type="text" inputmode="numeric" pattern="[0-9]*" class="todo-mini-input" id="todo_d_${idx}" value="${defD}" maxlength="2"
-                            onfocus="onQuickInputFocus(this)"
-                            onmouseup="onQuickInputMouseUp(event, this)"
-                            onkeydown="handleTodoArrowNav(event, null, 'todo_h_${idx}', ${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})"
-                            oninput="handleTodoNumberInput(event, this, 'd', 'todo_h_${idx}')">天
-                        <input type="text" inputmode="numeric" pattern="[0-9]*" class="todo-mini-input" id="todo_h_${idx}" value="${formatPad(defH)}" maxlength="2"
-                            onfocus="onQuickInputFocus(this)"
-                            onmouseup="onQuickInputMouseUp(event, this)"
-                            onkeydown="handleTodoArrowNav(event, 'todo_d_${idx}', 'todo_m_${idx}', ${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})"
-                            oninput="handleTodoNumberInput(event, this, 'h', 'todo_m_${idx}')">時
-                        <input type="text" inputmode="numeric" pattern="[0-9]*" class="todo-mini-input" id="todo_m_${idx}" value="${formatPad(defM)}" maxlength="2"
-                            onfocus="onQuickInputFocus(this)"
-                            onmouseup="onQuickInputMouseUp(event, this)"
-                            onkeydown="handleTodoArrowNav(event, 'todo_h_${idx}', null, ${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})"
-                            oninput="handleTodoNumberInput(event, this, 'm', null)">分
-                        <button class="btn-todo-start" onclick="submitTodoCustomRound(${idx}, '${safeId}', '${accId}', '${item.category}', ${itemIdArg})">▶ 開始</button>
-                    </div>
-                    ${presetBtns}
-                </div>
-            `;
-        } else if (item.unread && accId && (item.category === 'cooldown_soldier' || item.category === 'cooldown_tech')) {
-            const jType = item.category === 'cooldown_soldier' ? 'soldier' : 'tech';
-            const timeKey = jType === 'soldier' ? 'soldierJobTime' : 'techJobTime';
-            const dateKey = jType === 'soldier' ? 'soldierJobDate' : 'techJobDate';
-            const jobLabel = jType === 'soldier' ? '士兵職位' : '科技職位';
-
-            const currentJobDate = store[accId] ? store[accId][dateKey] : null;
-            const hasFutureCurrentJob = !!(currentJobDate && !isNaN(currentJobDate.getTime()) && currentJobDate.getTime() > now.getTime());
-            const currentJobTime = hasFutureCurrentJob && store[accId] ? store[accId][timeKey] : '';
-
-            const recSlotDate = resolveRecommendedSlotDate(accId, jType, item);
-            const liveRecTime = recSlotDate ? formatTimeHM(recSlotDate) : (item.recommendedTime || '');
-            const selectedTime = currentJobTime || liveRecTime || '';
-
-            const optionsHtml = typeof generateJobOptions === 'function'
-                ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
-                : `<option value="">選擇時段</option>`;
-
-            const recBadgeHtml = formatDayDateTimeHighlightHtml(recSlotDate, liveRecTime);
-            cleanMessage = `[${getDisplayAccountName(accId)}] ${jobLabel}冷卻已結束`;
-
-            renewControlHtml = `
-                <div class="todo-renew-box" id="todo_box_${idx}">
-                    <div class="todo-rec-row">
-                        <span style="font-weight:700;">🎯 推薦：</span>${recBadgeHtml}
-                    </div>
-                    <div class="todo-renew-row">
-                        <span style="font-weight:700;">預約時段：</span>
-                        <select class="todo-time-select" id="todo_job_sel_${idx}"
-                            onchange="onTodoJobSelectChange('${accId}', '${jType}', this.value)">
-                            ${optionsHtml}
-                        </select>
-                        <button class="btn-todo-confirm" onclick="submitTodoJobConfirm(${idx}, '${safeId}', '${accId}', '${jType}')">✔ 確認</button>
-                    </div>
-                </div>
-            `;
-        }
+        const cleanMessage = String(item.message).replace(/\s*(⚔️|🔬|📖|☀️|🏛️|🏆)\s*/g, ' ').replace(/\s+/g, ' ').trim();
 
         return `
             <div class="todo-item ${item.unread ? 'pending' : 'done'} acc-${accId}">
-                <div class="todo-top-row">
+                <div class="todo-top-row" style="cursor:pointer;" title="點擊停止響聲並打開視窗處理" onclick="openTodoModalFromItem('${safeId}')">
                     ${leadingIconHtml}
                     <div class="todo-msg-wrap">
                         <div class="todo-item-msg">${cleanMessage}</div>
                         <div class="todo-item-meta">
                             <span>🕒 ${formatRelativeAgo(item.timestamp)}</span>
-                            <span>${item.unread ? '待處理' : '已完成'}</span>
+                            <span>${item.unread ? '待處理（點擊打開）' : '已完成'}</span>
                         </div>
                     </div>
-                    <button type="button" class="todo-checkbox" title="${item.unread ? '標記為已完成' : '恢復待處理'}" onclick="toggleTodoDone('${safeId}')">
+                    <button type="button" class="todo-checkbox" title="${item.unread ? '標記為已完成' : '恢復待處理'}" onclick="event.stopPropagation(); toggleTodoDone('${safeId}')">
                         ${item.unread ? '' : '✔'}
                     </button>
                 </div>
-                ${renewControlHtml}
             </div>
         `;
     }).join('');
