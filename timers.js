@@ -1,25 +1,40 @@
 // ==========================================
-// TIMERS.JS：計時器輸入、主畫面渲染（含士兵反推與等職位提示）、時間線、冷卻暫緩與啟動
+// TIMERS.JS：計時器輸入、主畫面渲染（含士兵反推與等職位提示）、時間線、路線 A/B/C 通知分流與啟動
 // ==========================================
 
 function toHalfWidthDigits(str) {
     return String(str || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
 }
 
-function onTimerInputFocus(inputEl) {
+function onTimerInputFocus(inputEl, accId = null, category = null, id = null) {
     if (timerBlurUnlockHandle) {
         clearTimeout(timerBlurUnlockHandle);
         timerBlurUnlockHandle = null;
     }
     isTimerInputEditing = true;
+    if (accId && category && id !== null && id !== undefined) {
+        lastEditingTimerKey = { accId, cat: category, id };
+    }
+    const initVal = inputEl.value;
+    inputEl.dataset.focusInitVal = initVal;
+    inputEl.dataset.justFocused = '1';
+    inputEl.select();
     requestAnimationFrame(() => {
-        if (document.activeElement === inputEl) {
+        if (document.activeElement === inputEl && inputEl.value === initVal) {
             inputEl.select();
         }
     });
 }
 
+function onTimerInputMouseUp(event, inputEl) {
+    if (inputEl.dataset.justFocused === '1') {
+        delete inputEl.dataset.justFocused;
+        event.preventDefault();
+    }
+}
+
 function onTimerInputBlur(inputEl, accId, category, id, field) {
+    delete inputEl.dataset.justFocused;
     updateInputVal(accId, category, id, field, toHalfWidthDigits(inputEl.value), false);
     const item = store[accId]?.[category]?.find(it => it.id === id);
     if (item) {
@@ -31,6 +46,7 @@ function onTimerInputBlur(inputEl, accId, category, id, field) {
         const stillInTimer = activeEl && activeEl.classList && activeEl.classList.contains('time-input');
         if (!stillInTimer) {
             isTimerInputEditing = false;
+            lastEditingTimerKey = null;
             saveState();
         }
     }, 120);
@@ -38,12 +54,14 @@ function onTimerInputBlur(inputEl, accId, category, id, field) {
 
 function addTimerItem(accId, category) {
     isTimerInputEditing = false;
+    lastEditingTimerKey = null;
     const newItem = {
         id: nextId++,
         d: 0,
         h: category === 'sunlight' ? 8 : 0,
         m: category === 'master' ? 10 : 0,
-        endTime: null
+        endTime: null,
+        startedAt: null
     };
     store[accId][category].push(newItem);
     renderGrid();
@@ -53,13 +71,18 @@ function addTimerItem(accId, category) {
 
 function deleteTimerItem(accId, category, id) {
     isTimerInputEditing = false;
+    lastEditingTimerKey = null;
     if (store[accId][category].length <= 1) {
         store[accId][category][0].endTime = null;
+        store[accId][category][0].startedAt = null;
         store[accId][category][0].d = 0;
         store[accId][category][0].h = 0;
         store[accId][category][0].m = 0;
     } else {
         store[accId][category] = store[accId][category].filter(it => it.id !== id);
+    }
+    if ((category === 'soldiers' || category === 'tech') && typeof syncUnconfirmedJobAfterQueueChange === 'function') {
+        syncUnconfirmedJobAfterQueueChange(accId, category === 'soldiers' ? 'soldier' : 'tech');
     }
     renderGrid();
     updateTimeline(true);
@@ -67,7 +90,7 @@ function deleteTimerItem(accId, category, id) {
 }
 
 function updateInputVal(accId, category, id, field, val, shouldSaveNow = false) {
-    const item = store[accId][category].find(it => it.id === id);
+    const item = store[accId]?.[category]?.find(it => it.id === id);
     if (!item) return;
     const halfWidth = toHalfWidthDigits(val);
     let num = Math.max(0, parseInt(halfWidth, 10) || 0);
@@ -79,6 +102,9 @@ function updateInputVal(accId, category, id, field, val, shouldSaveNow = false) 
 
 function handleTimerInput(event, inputEl, accId, category, id, field, nextIdStr) {
     isTimerInputEditing = true;
+    lastEditingTimerKey = { accId, cat: category, id };
+    delete inputEl.dataset.justFocused;
+
     const halfWidth = toHalfWidthDigits(inputEl.value);
     let clean = halfWidth.replace(/\D/g, '').slice(0, 2);
     if (field === 'h' && Number(clean) > 23) clean = '23';
@@ -101,6 +127,7 @@ function handleTimerArrowNav(event, prevIdStr, nextIdStr, accId, category, id, f
     if (event.key === 'ArrowLeft') {
         event.preventDefault();
         isTimerInputEditing = true;
+        lastEditingTimerKey = { accId, cat: category, id };
         if (prevIdStr) {
             const prevEl = document.getElementById(prevIdStr);
             if (prevEl) {
@@ -111,6 +138,7 @@ function handleTimerArrowNav(event, prevIdStr, nextIdStr, accId, category, id, f
     } else if (event.key === 'ArrowRight') {
         event.preventDefault();
         isTimerInputEditing = true;
+        lastEditingTimerKey = { accId, cat: category, id };
         if (nextIdStr) {
             const nextEl = document.getElementById(nextIdStr);
             if (nextEl) {
@@ -123,12 +151,14 @@ function handleTimerArrowNav(event, prevIdStr, nextIdStr, accId, category, id, f
     } else if (event.key === 'Enter') {
         event.preventDefault();
         isTimerInputEditing = false;
+        lastEditingTimerKey = null;
         startTimer(accId, category, id);
     }
 }
 
 function fillGridReverseInputs(accId, id, d, h, m) {
     isTimerInputEditing = false;
+    lastEditingTimerKey = null;
     const item = store[accId]?.soldiers?.find(it => it.id === id);
     if (!item) return;
     item.d = d;
@@ -150,9 +180,26 @@ function fillGridReverseInputs(accId, id, d, h, m) {
 
 function startTimer(accId, category, id, options = {}) {
     isTimerInputEditing = false;
+    lastEditingTimerKey = null;
     ensureAudioContextUnlocked();
-    const item = store[accId][category].find(it => it.id === id);
+    const item = store[accId]?.[category]?.find(it => it.id === id);
     if (!item) return { started: false, resolvedCooldownEvent: null };
+
+    // 按 Enter 或開始前直接從輸入框 DOM 讀取最新值，杜絕任何背景同步覆蓋引致 1334 變 00:34
+    if (!options.fromPreset && !options.fromTodo) {
+        const dEl = document.getElementById(`in_d_${accId}_${category}_${id}`);
+        const hEl = document.getElementById(`in_h_${accId}_${category}_${id}`);
+        const mEl = document.getElementById(`in_m_${accId}_${category}_${id}`);
+        const parseDomNum = (el, maxVal) => {
+            const hw = toHalfWidthDigits(el.value);
+            let n = Math.max(0, parseInt(hw.replace(/\D/g, ''), 10) || 0);
+            if (maxVal !== null && n > maxVal) n = maxVal;
+            return n;
+        };
+        if (dEl) item.d = parseDomNum(dEl, 99);
+        if (hEl) item.h = parseDomNum(hEl, 23);
+        if (mEl) item.m = parseDomNum(mEl, 59);
+    }
 
     const totalMs = ((item.d * 24 + item.h) * 60 + item.m) * 60 * 1000;
     if (totalMs <= 0) {
@@ -160,8 +207,11 @@ function startTimer(accId, category, id, options = {}) {
         return { started: false, resolvedCooldownEvent: null };
     }
 
-    const endDate = new Date(getAccurateNow().getTime() + totalMs);
+    const now = getAccurateNow();
+    const nowMs = now.getTime();
+    const endDate = new Date(nowMs + totalMs);
     item.endTime = endDate;
+    item.startedAt = nowMs;
 
     if (category === 'soldiers' && typeof autoSyncJobFromTimer === 'function') {
         autoSyncJobFromTimer(accId, 'soldier', endDate);
@@ -171,12 +221,47 @@ function startTimer(accId, category, id, options = {}) {
     }
 
     if (typeof autoResolveTodosForAction === 'function') {
-        autoResolveTodosForAction(accId, [category], id);
+        const resolveCats = category === 'soldiers'
+            ? ['soldiers', 'job_soldier']
+            : (category === 'tech' ? ['tech', 'job_tech'] : [category]);
+        autoResolveTodosForAction(accId, resolveCats, id);
     }
 
     let resolvedCooldownEvent = null;
-    if (!options.skipCooldownResolve && typeof resolveCooldownPendingAfterTimerStart === 'function') {
-        resolvedCooldownEvent = resolveCooldownPendingAfterTimerStart(accId, category);
+    if (!options.skipCooldownResolve) {
+        if (typeof resolveCooldownPendingAfterTimerStart === 'function') {
+            resolvedCooldownEvent = resolveCooldownPendingAfterTimerStart(accId, category);
+        }
+        // 路線 B 延遲處理／路線 C：冷卻早於訓練結束，打完新一輪時間後即時接去第 2 步約職位
+        if (!resolvedCooldownEvent && (category === 'soldiers' || category === 'tech')) {
+            const type = category === 'soldiers' ? 'soldier' : 'tech';
+            const lastConfKey = type === 'soldier' ? 'soldierLastConfirmedJobMs' : 'techLastConfirmedJobMs';
+            const lastConfMs = store[accId] ? store[accId][lastConfKey] : null;
+            if (lastConfMs && nowMs >= lastConfMs + 10 * 60 * 1000 && nowMs - lastConfMs < 24 * 3600 * 1000) {
+                if (typeof evaluateCooldownEndAction === 'function') {
+                    const evalRes = evaluateCooldownEndAction(accId, type, now, null);
+                    if (evalRes.mode === 'alert') {
+                        store[accId][lastConfKey] = null;
+                        const cdKey = `cooldown_${accId}_${type}_${lastConfMs}`;
+                        resolvedCooldownEvent = typeof buildCooldownEventPayload === 'function'
+                            ? buildCooldownEventPayload(accId, type, cdKey, nowMs)
+                            : null;
+                        if (resolvedCooldownEvent && typeof pushNotificationEvent === 'function') {
+                            pushNotificationEvent(resolvedCooldownEvent, false);
+                        }
+                    } else if (evalRes.mode === 'defer' && typeof setCooldownPending === 'function') {
+                        store[accId][lastConfKey] = null;
+                        setCooldownPending(accId, type, {
+                            cdKey: `cooldown_${accId}_${type}_${lastConfMs}`,
+                            jobMs: lastConfMs,
+                            deferUntilMs: evalRes.deferUntilMs
+                        });
+                    } else if (evalRes.mode === 'skip') {
+                        store[accId][lastConfKey] = null;
+                    }
+                }
+            }
+        }
     }
 
     renderGrid();
@@ -188,17 +273,19 @@ function startTimer(accId, category, id, options = {}) {
 
 function startPresetTimer(accId, category, id, d, h, m) {
     isTimerInputEditing = false;
-    const item = store[accId][category].find(it => it.id === id);
+    lastEditingTimerKey = null;
+    const item = store[accId]?.[category]?.find(it => it.id === id);
     if (!item) return;
     item.d = d;
     item.h = h;
     item.m = m;
-    startTimer(accId, category, id);
+    startTimer(accId, category, id, { fromPreset: true });
 }
 
 function resetTimer(accId, category, id) {
     isTimerInputEditing = false;
-    const item = store[accId][category].find(it => it.id === id);
+    lastEditingTimerKey = null;
+    const item = store[accId]?.[category]?.find(it => it.id === id);
     if (!item) return;
     if (item.endTime) {
         const remainMs = Math.max(0, item.endTime.getTime() - getAccurateNow().getTime());
@@ -210,11 +297,9 @@ function resetTimer(accId, category, id) {
         }
     }
     item.endTime = null;
-    if (category === 'soldiers' && store[accId] && !store[accId].soldierJobConfirmed) {
-        store[accId].soldierJobManual = false;
-    }
-    if (category === 'tech' && store[accId] && !store[accId].techJobConfirmed) {
-        store[accId].techJobManual = false;
+    item.startedAt = null;
+    if ((category === 'soldiers' || category === 'tech') && typeof syncUnconfirmedJobAfterQueueChange === 'function') {
+        syncUnconfirmedJobAfterQueueChange(accId, category === 'soldiers' ? 'soldier' : 'tech');
     }
     renderGrid();
     updateTimeline(true);
@@ -349,17 +434,20 @@ function renderTimerRow(accId, category, item, index, isMulti) {
                 <div class="timer-main-row">
                     <div class="timer-inputs">
                         <input type="text" inputmode="numeric" class="time-input" id="${dId}" value="${item.d}" maxlength="2"
-                            onfocus="onTimerInputFocus(this)"
+                            onfocus="onTimerInputFocus(this, '${accId}', '${category}', ${item.id})"
+                            onmouseup="onTimerInputMouseUp(event, this)"
                             onblur="onTimerInputBlur(this, '${accId}', '${category}', ${item.id}, 'd')"
                             oninput="handleTimerInput(event, this, '${accId}', '${category}', ${item.id}, 'd', '${hId}')"
                             onkeydown="handleTimerArrowNav(event, null, '${hId}', '${accId}', '${category}', ${item.id}, 'd')">天
                         <input type="text" inputmode="numeric" class="time-input" id="${hId}" value="${formatPad(item.h)}" maxlength="2"
-                            onfocus="onTimerInputFocus(this)"
+                            onfocus="onTimerInputFocus(this, '${accId}', '${category}', ${item.id})"
+                            onmouseup="onTimerInputMouseUp(event, this)"
                             onblur="onTimerInputBlur(this, '${accId}', '${category}', ${item.id}, 'h')"
                             oninput="handleTimerInput(event, this, '${accId}', '${category}', ${item.id}, 'h', '${mId}')"
                             onkeydown="handleTimerArrowNav(event, '${dId}', '${mId}', '${accId}', '${category}', ${item.id}, 'h')">時
                         <input type="text" inputmode="numeric" class="time-input" id="${mId}" value="${formatPad(item.m)}" maxlength="2"
-                            onfocus="onTimerInputFocus(this)"
+                            onfocus="onTimerInputFocus(this, '${accId}', '${category}', ${item.id})"
+                            onmouseup="onTimerInputMouseUp(event, this)"
                             onblur="onTimerInputBlur(this, '${accId}', '${category}', ${item.id}, 'm')"
                             oninput="handleTimerInput(event, this, '${accId}', '${category}', ${item.id}, 'm', null)"
                             onkeydown="handleTimerArrowNav(event, '${hId}', null, '${accId}', '${category}', ${item.id}, 'm')">分
@@ -585,7 +673,7 @@ function updateTimeline(force = false) {
     techJobsEl.innerHTML = renderJobColumn('tech');
 }
 
-// 每秒倒數、到期通知（含 30 分內等職位免入待辦）、T+0 職位空閒先響鬧、T+10 冷卻智能暫緩
+// 每秒倒數、路線 A/B/C 分流響鬧（響1聲 vs 一直響＋入待辦）與 T+10 冷卻智能處理
 function tickTimers() {
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
         return;
@@ -594,6 +682,11 @@ function tickTimers() {
     const now = getAccurateNow();
     const nowMs = now.getTime();
     let anyStateChanged = false;
+
+    const recordKey = (k) => {
+        if (typeof markTriggeredKey === 'function') markTriggeredKey(k);
+        else triggeredEventKeys.add(k);
+    };
 
     accounts.forEach(acc => {
         const s = store[acc.id];
@@ -616,15 +709,17 @@ function tickTimers() {
                 } else if (remain <= 0) {
                     const evKey = `timer_${acc.id}_${cat}_${it.id}_${endMs}`;
                     it.endTime = null;
+                    it.startedAt = null;
                     it.d = 0;
                     it.h = 0;
                     it.m = 0;
                     anyStateChanged = true;
 
-                    const isRecentCompletion = (nowMs - endMs) < 30 * 60 * 1000;
+                    const isRecentCompletion = (nowMs - endMs) < 4 * 3600 * 1000;
                     if (isRecentCompletion && !triggeredEventKeys.has(evKey)) {
-                        triggeredEventKeys.add(evKey);
+                        recordKey(evKey);
 
+                        // 路線 A：訓練／研究先完，且已確認職位在 30 分鐘內就快到 -> 只響 1 聲、唔入待辦，撳就關通知
                         const waitJob = (cat === 'soldiers' || cat === 'tech') && typeof getWaitJobForTimerEnd === 'function'
                             ? getWaitJobForTimerEnd(acc.id, cat, now)
                             : null;
@@ -636,7 +731,7 @@ function tickTimers() {
                                 category: 'wait_job',
                                 gentle: true,
                                 title: `⏳ 等緊 ${waitJob.timeStr} 職位｜${accName}`,
-                                message: `[${accName}] ${catNames[cat]} 已完成，等緊 ${waitJob.timeStr} 職位開下一輪！`,
+                                message: `[${accName}] ${catNames[cat]} 已完成，等緊 ${waitJob.timeStr} 職位（點擊只關閉提示）`,
                                 timestamp: nowMs,
                                 unread: false
                             }, true);
@@ -666,69 +761,102 @@ function tickTimers() {
         });
 
         [
-            { type: 'soldier', label: '士兵職位', date: s.soldierJobDate, conf: s.soldierJobConfirmed, cat: 'soldiers' },
-            { type: 'tech', label: '科技職位', date: s.techJobDate, conf: s.techJobConfirmed, cat: 'tech' }
+            { type: 'soldier', label: '士兵職位', date: s.soldierJobDate, conf: s.soldierJobConfirmed, cat: 'soldiers', lastConfKey: 'soldierLastConfirmedJobMs' },
+            { type: 'tech', label: '科技職位', date: s.techJobDate, conf: s.techJobConfirmed, cat: 'tech', lastConfKey: 'techLastConfirmedJobMs' }
         ].forEach(job => {
-            if (!job.date || isNaN(job.date.getTime())) return;
-            const jobMs = job.date.getTime();
-            const diff = jobMs - nowMs;
+            if (job.date && !isNaN(job.date.getTime())) {
+                const jobMs = job.date.getTime();
+                const diff = jobMs - nowMs;
 
-            const frontCdEl = document.getElementById(`front_job_cd_${acc.id}_${job.type}`);
-            if (frontCdEl && diff > 0 && typeof formatJobCountdownShort === 'function') {
-                frontCdEl.innerText = formatJobCountdownShort(diff);
-            }
+                const frontCdEl = document.getElementById(`front_job_cd_${acc.id}_${job.type}`);
+                if (frontCdEl && diff > 0 && typeof formatJobCountdownShort === 'function') {
+                    frontCdEl.innerText = formatJobCountdownShort(diff);
+                }
 
-            // T+0 職位時間已到：只有當該類別至少有一條列隊空閒（未開始或已完結）先響鬧
-            if (job.conf && diff <= 0 && diff > -10 * 60 * 1000) {
-                const jKey = `job_${acc.id}_${job.type}_${jobMs}`;
-                if (!triggeredEventKeys.has(jKey)) {
-                    triggeredEventKeys.add(jKey);
-                    const rawCat = s[job.cat];
-                    const catList = Array.isArray(rawCat) ? rawCat : (rawCat ? Object.values(rawCat).filter(Boolean) : []);
-                    const hasIdleSlot = catList.length === 0 || catList.some(it => !it.endTime || it.endTime.getTime() <= nowMs);
-                    if (hasIdleSlot) {
-                        pushNotificationEvent({
-                            id: jKey,
-                            accId: acc.id,
-                            category: `job_${job.type}`,
-                            title: `🏛️ ${job.label}已到｜${accName}`,
-                            message: `[${accName}] ${job.label} (${formatTimeHM(job.date)}) 已到！點擊直接開新一輪`,
-                            timestamp: nowMs,
-                            unread: false
-                        }, true);
+                // T+0 職位時間已到
+                if (job.conf && diff <= 0 && diff > -10 * 60 * 1000) {
+                    const jKey = `job_${acc.id}_${job.type}_${jobMs}`;
+                    if (!triggeredEventKeys.has(jKey)) {
+                        recordKey(jKey);
+                        const rawCat = s[job.cat];
+                        const catList = Array.isArray(rawCat) ? rawCat : (rawCat ? Object.values(rawCat).filter(Boolean) : []);
+                        const hasIdleSlot = catList.length === 0 || catList.some(it => !it.endTime || it.endTime.getTime() <= nowMs);
+
+                        if (hasIdleSlot) {
+                            // 路線 A：有空閒列隊待開新輪 -> 一直響＋寫入待辦＋點擊入彈窗先開新訓練
+                            pushNotificationEvent({
+                                id: jKey,
+                                accId: acc.id,
+                                category: `job_${job.type}`,
+                                gentle: false,
+                                title: `🏛️ ${job.label}已到｜${accName}`,
+                                message: `[${accName}] ${job.label} (${formatTimeHM(job.date)}) 已到！點擊即輸入新一輪時間`,
+                                timestamp: nowMs,
+                                unread: true
+                            }, true);
+                        } else {
+                            // 路線 B / C：訓練仲行緊 -> 響 1 聲＋唔入待辦，點擊僅關閉通知唔遮畫面
+                            pushNotificationEvent({
+                                id: jKey,
+                                accId: acc.id,
+                                category: `job_gentle_${job.type}`,
+                                gentle: true,
+                                title: `🏛️ ${job.label}已到｜${accName}`,
+                                message: `[${accName}] ${job.label} (${formatTimeHM(job.date)}) 已到！（訓練進行中，點擊只關閉提示）`,
+                                timestamp: nowMs,
+                                unread: false
+                            }, true);
+                        }
                     }
                 }
             }
 
-            // T+10 冷卻結束：若冇進行中隊列或隊列快完（兵 30 分／科 60 分），先暫緩唔催
-            if (job.conf && nowMs - jobMs >= 10 * 60 * 1000 && nowMs - jobMs < 24 * 3600 * 1000) {
-                const cdKey = `cooldown_${acc.id}_${job.type}_${jobMs}`;
-                if (!triggeredEventKeys.has(cdKey)) {
-                    triggeredEventKeys.add(cdKey);
-                    const deferInfo = typeof shouldDeferCooldownNotification === 'function'
-                        ? shouldDeferCooldownNotification(acc.id, job.type, now)
-                        : { defer: false };
+            // T+10 冷卻結束（使用 conf 時嘅 date，或者持久保留嘅 lastConfKey，避免過咗 14:10 解鎖後被吞走）
+            const cdTargetMs = (job.conf && job.date && !isNaN(job.date.getTime()))
+                ? job.date.getTime()
+                : s[job.lastConfKey];
 
-                    if (deferInfo.defer && typeof setCooldownPending === 'function') {
+            if (cdTargetMs && nowMs - cdTargetMs >= 10 * 60 * 1000 && nowMs - cdTargetMs < 24 * 3600 * 1000) {
+                const cdKey = `cooldown_${acc.id}_${job.type}_${cdTargetMs}`;
+                if (!triggeredEventKeys.has(cdKey)) {
+                    recordKey(cdKey);
+                    const evalRes = typeof evaluateCooldownEndAction === 'function'
+                        ? evaluateCooldownEndAction(acc.id, job.type, now, cdTargetMs)
+                        : { mode: 'alert' };
+
+                    if (evalRes.mode === 'gentle_old_queue') {
+                        // 路線 C：冷卻完但舊訓練仲未完 -> 響 1 聲＋唔入待辦，保留 lastConfKey 等訓練完再接第 2 步
+                        pushNotificationEvent({
+                            id: `${cdKey}_gentle`,
+                            accId: acc.id,
+                            category: `cooldown_gentle_${job.type}`,
+                            gentle: true,
+                            title: `⏳ ${job.label}冷卻已結束｜${accName}`,
+                            message: `[${accName}] ${job.label}冷卻已好（舊隊列進行中，完咗再約職位；點擊只關閉）`,
+                            timestamp: nowMs,
+                            unread: false
+                        }, true);
+                    } else if (evalRes.mode === 'defer' && typeof setCooldownPending === 'function') {
+                        s[job.lastConfKey] = null;
+                        anyStateChanged = true;
                         setCooldownPending(acc.id, job.type, {
                             cdKey,
-                            jobMs,
-                            deferUntilMs: deferInfo.deferUntilMs
+                            jobMs: cdTargetMs,
+                            deferUntilMs: evalRes.deferUntilMs
                         });
-                    } else if (typeof buildCooldownEventPayload === 'function') {
-                        pushNotificationEvent(buildCooldownEventPayload(acc.id, job.type, cdKey, nowMs), true);
-                    } else {
-                        const activeEnd = getLatestActiveCategoryEndDate(acc.id, job.cat);
-                        const recSlot = activeEnd ? getRecommendedJobSlotFromDate(activeEnd) : null;
-                        pushNotificationEvent({
-                            id: cdKey,
-                            accId: acc.id,
-                            category: `cooldown_${job.type}`,
-                            recommendedTime: recSlot ? formatTimeHM(recSlot) : '',
-                            message: `[${accName}] ${job.label} 10 分鐘冷卻已結束，可重新預約！`,
-                            timestamp: nowMs,
-                            unread: true
-                        }, true);
+                    } else if (evalRes.mode === 'alert') {
+                        s[job.lastConfKey] = null;
+                        anyStateChanged = true;
+                        if (typeof buildCooldownEventPayload === 'function') {
+                            pushNotificationEvent(buildCooldownEventPayload(acc.id, job.type, cdKey, nowMs), true);
+                        }
+                    } else if (evalRes.mode === 'skip') {
+                        // 若因已經確認下一段(狀態4)而 skip 就清除記錄；若只是無隊列(狀態3)則保留 lastConfKey 等開新訓練接第2步
+                        const confKey = job.type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+                        if (s[confKey]) {
+                            s[job.lastConfKey] = null;
+                            anyStateChanged = true;
+                        }
                     }
                 }
             }
