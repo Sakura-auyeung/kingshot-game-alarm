@@ -165,36 +165,23 @@ function markTriggeredKey(key) {
     } catch (e) {}
 }
 
-// 判斷目前是否處於「等待雲端同步」保護期（防止舊快取／休眠醒來搶先結算或回寫覆蓋雲端）
+// 判斷目前是否處於雲端保護期（只檢查首次載入、連線狀態及主動呼叫的短暫保護鎖，避免背景節流誤鎖）
 function isCloudSyncProtected() {
     if (!hasFirebase || !dbRef) return false;
-
-    const nowWall = Date.now();
-    if (nowWall - lastProtectionCheckWallMs > 15000) {
-        holdCloudSyncBriefly(4000);
-    }
-    lastProtectionCheckWallMs = nowWall;
-
     if (!isInitialLoadDone) return true;
     if (!isFirebaseConnected) return true;
-    return nowWall < cloudSyncHoldUntil;
+    return Date.now() < cloudSyncHoldUntil;
 }
 
-function holdCloudSyncBriefly(ms = 3500) {
+function holdCloudSyncBriefly(ms = 2000) {
     if (!hasFirebase || !dbRef) return;
     const nowWall = Date.now();
     lastProtectionCheckWallMs = nowWall;
     cloudSyncHoldUntil = Math.max(cloudSyncHoldUntil, nowWall + ms);
 }
 
-// 裝置休眠喚醒、切換分頁回來或網路恢復時立即上鎖等待雲端資料同步
-document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-        holdCloudSyncBriefly(3500);
-    }
-});
-window.addEventListener('focus', () => holdCloudSyncBriefly(2500));
-window.addEventListener('online', () => holdCloudSyncBriefly(4000));
+// 網路恢復時短暫鎖定 1.5 秒等待雲端同步（不再於切分頁/點擊視窗時強行上鎖）
+window.addEventListener('online', () => holdCloudSyncBriefly(1500));
 
 // 3. 載入動畫 & 伺服器時間校準
 function startSplashLoader() {
@@ -250,7 +237,9 @@ function setupAutoTimeSync() {
             isFirebaseConnected = (snap.val() === true);
             const syncBadge = document.getElementById('syncBadge');
             if (isFirebaseConnected) {
-                holdCloudSyncBriefly(3500);
+                if (!isInitialLoadDone) {
+                    holdCloudSyncBriefly(1500);
+                }
                 if (isInitialLoadDone && syncBadge) {
                     syncBadge.className = 'sync-badge connected';
                     syncBadge.innerText = '🟢 雲端已同步';
@@ -646,7 +635,7 @@ function saveState(isUserAction = true) {
         return;
     }
 
-if (isUserAction) {
+    if (isUserAction) {
         lastProtectionCheckWallMs = Date.now();
     }
     const payload = serializeStore();
@@ -760,7 +749,7 @@ function setupFirebaseListeners() {
             }
         }
 
-if (val) {
+        if (val) {
             if (isInitialLoadDone && isCloudSyncProtected()) {
                 console.warn("雲端保護期內，已略過舊快照覆蓋");
                 return;
