@@ -202,7 +202,7 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 icon: resolvedIcon,
                 tag: tagId || `alarm_${Date.now()}`,
                 renotify: true,
-                requireInteraction: !isGentle,
+                requireInteraction: !true,
                 silent: true
             });
 
