@@ -647,7 +647,6 @@ function saveState(isUserAction = true) {
     }
 
 if (isUserAction) {
-        cloudSyncHoldUntil = 0;
         lastProtectionCheckWallMs = Date.now();
     }
     const payload = serializeStore();
