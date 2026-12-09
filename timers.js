@@ -179,6 +179,9 @@ function fillGridReverseInputs(accId, id, d, h, m) {
 }
 
 function startTimer(accId, category, id, options = {}) {
+    if (typeof holdCloudSyncBriefly === 'function') {
+        holdCloudSyncBriefly(2000);
+    }
     isTimerInputEditing = false;
     lastEditingTimerKey = null;
     ensureAudioContextUnlocked();
