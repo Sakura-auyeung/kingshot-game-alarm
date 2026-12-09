@@ -646,11 +646,10 @@ function saveState(isUserAction = true) {
         return;
     }
 
-    if (isUserAction) {
+if (isUserAction) {
         cloudSyncHoldUntil = 0;
         lastProtectionCheckWallMs = Date.now();
     }
-
     const payload = serializeStore();
     latestStateUpdatedAt = payload.updatedAt;
     try {
@@ -762,7 +761,11 @@ function setupFirebaseListeners() {
             }
         }
 
-        if (val) {
+if (val) {
+            if (isInitialLoadDone && isCloudSyncProtected()) {
+                console.warn("雲端保護期內，已略過舊快照覆蓋");
+                return;
+            }
             if (isInitialLoadDone && typeof val.updatedAt === 'number' && latestStateUpdatedAt > 0 && val.updatedAt < latestStateUpdatedAt) {
                 console.warn("已攔截較舊的雲端快照，防止覆蓋最新計時");
                 return;
