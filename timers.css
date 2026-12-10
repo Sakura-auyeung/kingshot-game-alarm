@@ -778,30 +778,6 @@ select:disabled {
     flex-shrink: 0;
 }
 
-.quick-notif-acc-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 9px 2px 3px;
-    border-radius: 999px;
-    background: #FAF3E8;
-    border: 1.5px solid #E2CEB7;
-    font-size: 12.5px;
-    font-weight: 700;
-    color: var(--cocoa);
-    line-height: 1.2;
-    flex-shrink: 0;
-}
-
-.quick-notif-acc-icon {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    object-fit: cover;
-    flex-shrink: 0;
-    border: 1px solid rgba(92, 61, 46, 0.2);
-    background: #FFF;
-}
 
 .quick-notif-sub {
     font-size: 12.5px;
@@ -1070,4 +1046,61 @@ select:disabled {
     font-size: 12px;
     font-weight: 700;
     color: #7A5230;
+}
+.quick-notif-acc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px 4px 5px;
+    border-radius: 14px;
+    background: #FAF3E8;
+    border: 1.5px solid #E2CEB7;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--cocoa);
+    line-height: 1.2;
+    flex-shrink: 0;
+}
+
+.quick-notif-acc-avatar-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+}
+
+.quick-notif-acc-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 2px solid #FFFFFF;
+    box-shadow: 0 2px 6px rgba(92, 61, 46, 0.16);
+    object-fit: cover;
+    background: #FFFDF8;
+    box-sizing: border-box;
+    flex-shrink: 0;
+}
+
+.quick-notif-acc-subbadge {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    right: -3px;
+    bottom: -3px;
+    border-radius: 50%;
+    border: 1.5px solid #FFFFFF;
+    object-fit: cover;
+    background: #FFFDF8;
+    box-sizing: border-box;
+}
+
+.quick-notif-acc-name {
+    font-family: inherit;
+    font-weight: 800;
+    font-size: 16px;
+    color: var(--cocoa);
+    text-shadow: none;
 }
