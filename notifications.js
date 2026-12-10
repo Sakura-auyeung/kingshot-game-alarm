@@ -5,6 +5,7 @@ let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
 let quickEventModalTz = 'UTC';
 const activeJobAlarmRings = new Map();
+const gentleNotifications = [];
 
 function isNonTodoCategory(category) {
     return category === 'event_alarm' ||
@@ -202,12 +203,21 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                 icon: resolvedIcon,
                 tag: tagId || `alarm_${Date.now()}`,
                 renotify: true,
-                requireInteraction: !true,
+                requireInteraction: true,
                 silent: true
             });
 
+            n.onerror = (err) => {
+                console.warn('桌面通知顯示失敗:', err);
+            };
+
             // 響 1 聲嘅過渡通知：點落去只關閉通知唔遮畫面，唔強行拉起網頁或開彈窗
             if (isGentle) {
+                gentleNotifications.push(n);
+                n.onclose = () => {
+                    const idx = gentleNotifications.indexOf(n);
+                    if (idx !== -1) gentleNotifications.splice(idx, 1);
+                };
                 n.onclick = () => {
                     try { n.close(); } catch (e) {}
                 };
@@ -239,7 +249,9 @@ function sendDesktopNotification(title, body, tagId = '', iconUrl = '', notifPay
                     setTimeout(() => openQuickNotifModal(notifPayload), 60);
                 }
             };
-        } catch (e) {}
+        } catch (e) {
+            console.warn('建立桌面通知異常:', e);
+        }
     } else if (!isGentle && Notification.permission === 'default') {
         Notification.requestPermission().then((perm) => {
             updateNotifBadgeUI();
@@ -780,6 +792,7 @@ function toggleQuickEventTz() {
                     timeInput.innerHTML = baseList.map((utcT, i) => {
                         const dispT = typeof evConvertSlotTimeFromUtc === 'function' ? evConvertSlotTimeFromUtc(utcT, newTz) : utcT;
                         const label = isConfirmed ? dispT : `${dispT} (佔位${i + 1})`;
+                        const sel = i === idx ? 'selected' : '';
                         return `<option value="${dispT}" ${sel}>${label}</option>`;
                     }).join('');
                 } else {
