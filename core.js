@@ -228,7 +228,7 @@ function setupAutoTimeSync() {
             const offset = snap.val();
             if (typeof offset === "number" && Math.abs(offset) < 12 * 3600 * 1000) {
                 serverTimeOffsetMs = offset;
-                if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
+                if (!isTimerInputEditing && !isJobSelectActive && typeof renderGrid === 'function') renderGrid();
                 if (typeof updateTimeline === 'function') updateTimeline(true);
             }
         });
@@ -239,6 +239,9 @@ function setupAutoTimeSync() {
             if (isFirebaseConnected) {
                 if (!isInitialLoadDone) {
                     holdCloudSyncBriefly(1500);
+                } else if (typeof hasPendingAutoSave !== 'undefined' && hasPendingAutoSave && !isCloudSyncProtected()) {
+                    hasPendingAutoSave = false;
+                    saveState(false);
                 }
                 if (isInitialLoadDone && syncBadge) {
                     syncBadge.className = 'sync-badge connected';
@@ -389,7 +392,7 @@ function syncProfilesFromKingshotAccounts(ksAccounts, shouldSave = true) {
 
     if (anyUpdated) {
         if (shouldSave) saveProfiles();
-        if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
+        if (!isTimerInputEditing && !isJobSelectActive && typeof renderGrid === 'function') renderGrid();
         if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
         if (typeof renderMobilizationSection === 'function') renderMobilizationSection();
         if (typeof updateTimeline === 'function') updateTimeline(true);
@@ -631,6 +634,12 @@ function saveState(isUserAction = true) {
         console.warn("尚未完成首次雲端同步，已攔截寫入以防止舊資料覆蓋雲端");
         return;
     }
+
+    const payload = serializeStore();
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {}
+
     if (!isUserAction && isCloudSyncProtected()) {
         return;
     }
@@ -638,14 +647,10 @@ function saveState(isUserAction = true) {
     if (isUserAction) {
         lastProtectionCheckWallMs = Date.now();
     }
-    const payload = serializeStore();
     latestStateUpdatedAt = payload.updatedAt;
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch (e) {}
 
     if (hasFirebase && dbRef) {
-        dbRef.set(payload).catch(err => console.warn("Firebase 寫入失敗:", err));
+        dbRef.update(payload).catch(err => console.warn("Firebase 寫入失敗:", err));
     }
 }
 
@@ -705,6 +710,7 @@ function setupFirebaseListeners() {
         const isTypingResource = activeEl && activeEl.classList && activeEl.classList.contains('res-num-input');
         const isTypingMob = activeEl && activeEl.classList && activeEl.classList.contains('mob-march-input');
         const isTypingTimer = isTimerInputEditing || (activeEl && activeEl.classList && activeEl.classList.contains('time-input'));
+        const isFrontSelectFocused = activeEl && activeEl.classList && activeEl.classList.contains('job-front-select');
 
         // 若正輸入中，暫存目前輸入格的值免被即時快照回寫
         let savedResDraft = null;
@@ -754,6 +760,12 @@ function setupFirebaseListeners() {
                 console.warn("雲端保護期內，已略過舊快照覆蓋");
                 return;
             }
+            if (isInitialLoadDone && typeof hasPendingAutoSave !== 'undefined' && hasPendingAutoSave) {
+                console.warn("本地尚有未同步的鬧鐘完結狀態，已略過舊雲端快照並補寫");
+                hasPendingAutoSave = false;
+                saveState(false);
+                return;
+            }
             if (isInitialLoadDone && typeof val.updatedAt === 'number' && latestStateUpdatedAt > 0 && val.updatedAt < latestStateUpdatedAt) {
                 console.warn("已攔截較舊的雲端快照，防止覆蓋最新計時");
                 return;
@@ -790,7 +802,7 @@ function setupFirebaseListeners() {
             syncBadge.innerText = '🟢 雲端已同步';
         }
 
-        if (!isTypingTimer && typeof renderGrid === 'function') {
+        if (!isTypingTimer && !isJobSelectActive && !isFrontSelectFocused && typeof renderGrid === 'function') {
             renderGrid();
         }
         if (typeof renderResourcesGrid === 'function') {
@@ -831,7 +843,7 @@ function setupFirebaseListeners() {
                     }
                 });
                 try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profiles)); } catch (e) {}
-                if (!isTimerInputEditing && typeof renderGrid === 'function') renderGrid();
+                if (!isTimerInputEditing && !isJobSelectActive && typeof renderGrid === 'function') renderGrid();
                 if (typeof renderResourcesGrid === 'function') renderResourcesGrid();
                 if (typeof renderMobilizationSection === 'function') renderMobilizationSection();
                 if (typeof updateTimeline === 'function') updateTimeline(true);
