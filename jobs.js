@@ -281,7 +281,18 @@ function initCooldownPendingSync() {
     if (typeof dbRef === 'undefined' || !dbRef) return;
     dbRef.child('cooldownPending').on('value', (snap) => {
         const val = snap.val();
-        if (!val) return;
+        if (val === null || val === undefined) {
+            const emptyShape = normalizeCooldownPendingShape(null);
+            const emptyJson = JSON.stringify(emptyShape);
+            if (lastCooldownPendingJson && lastCooldownPendingJson !== emptyJson) {
+                lastCooldownPendingJson = emptyJson;
+                cooldownPendingState = emptyShape;
+                try {
+                    localStorage.setItem(COOLDOWN_PENDING_KEY, emptyJson);
+                } catch (e) {}
+            }
+            return;
+        }
         const normalized = normalizeCooldownPendingShape(val);
         const json = JSON.stringify(normalized);
         if (json === lastCooldownPendingJson) return;
@@ -309,7 +320,7 @@ function clearCooldownPending(accId, type) {
     saveCooldownPendingState(false);
 }
 
-// 評估 T+10 冷卻結束後應該：跳過(狀態3/4)、等待職位時段內舊隊列、暫緩(狀態2 >24h)、定即刻通知(狀態1 <=24h)
+// 評估 T+10 冷卻結束後應該：跳過(狀態4)、等待職位時段內舊隊列、暫緩(狀態2 >24h)、定即刻通知(狀態1 <=24h 或無隊列補選)
 function evaluateCooldownEndAction(accId, type, now = getAccurateNow(), jobMs = null) {
     const cat = type === 'soldier' ? 'soldiers' : 'tech';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
@@ -328,9 +339,9 @@ function evaluateCooldownEndAction(accId, type, now = getAccurateNow(), jobMs = 
     }
 
     const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
-    // 情況 3：完全無進行中隊列 -> 唔彈通知、唔響、唔入待辦
+    // 情況 3：完全無進行中隊列 -> 依然提醒冷卻已好，方便手動補約下一輪
     if (activeEnds.length === 0) {
-        return { mode: 'skip' };
+        return { mode: 'alert' };
     }
 
     // 檢測進行中隊列是否在當前職位時段內（[jobMs, jobMs + 30分]）
