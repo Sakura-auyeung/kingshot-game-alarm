@@ -43,24 +43,57 @@ function getActiveJobQueueHints(accId, type) {
 
 function generateJobOptions(selectedVal = '', emptyLabel = '無預約', accId = null, type = null) {
     const slotTagsMap = {};
+    let currentJobDate = null;
     if (accId && type) {
         const hints = getActiveJobQueueHints(accId, type);
         hints.forEach(h => {
             if (!slotTagsMap[h.slotHM]) slotTagsMap[h.slotHM] = [];
             slotTagsMap[h.slotHM].push(h.tagLabel);
         });
+        const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
+        currentJobDate = store[accId]?.[dateKey] || null;
     }
 
+    const now = getAccurateNow();
+    const startSlot = new Date(now.getTime());
+    const curMin = startSlot.getMinutes();
+    if (curMin < 30) {
+        startSlot.setMinutes(0, 0, 0);
+    } else {
+        startSlot.setMinutes(30, 0, 0);
+    }
+    if (startSlot.getTime() <= now.getTime() - 10 * 60 * 1000) {
+        startSlot.setTime(startSlot.getTime() + 30 * 60 * 1000);
+    }
+
+    const todayYear = now.getFullYear();
+    const todayMonth = now.getMonth();
+    const todayDate = now.getDate();
+    const isSameDay = (d1, y, m, d) =>
+        d1.getFullYear() === y && d1.getMonth() === m && d1.getDate() === d;
+    const tomorrow = new Date(todayYear, todayMonth, todayDate + 1);
+
     let html = `<option value="" ${!selectedVal ? 'selected' : ''}>${emptyLabel}</option>`;
-    for (let h = 0; h < 24; h++) {
-        for (let m = 0; m < 60; m += 30) {
-            const val = `${formatPad(h)}:${formatPad(m)}`;
-            const tags = slotTagsMap[val];
-            const displayText = tags && tags.length > 0
-                ? `${val} [${tags.join('、')}]`
-                : val;
-            html += `<option value="${val}" ${selectedVal === val ? 'selected' : ''}>${displayText}</option>`;
+    for (let i = 0; i < 48; i++) {
+        const slot = new Date(startSlot.getTime() + i * 30 * 60 * 1000);
+        const val = formatTimeHM(slot);
+        let dayTag = '';
+
+        if (selectedVal === val && currentJobDate && !isNaN(currentJobDate.getTime())) {
+            if (isSameDay(currentJobDate, todayYear, todayMonth, todayDate)) {
+                dayTag = '';
+            } else if (isSameDay(currentJobDate, tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate())) {
+                dayTag = ' (明天)';
+            } else {
+                dayTag = ` (${formatMonthDayOnly(currentJobDate)})`;
+            }
+        } else {
+            dayTag = isSameDay(slot, todayYear, todayMonth, todayDate) ? '' : ' (明天)';
         }
+
+        const tags = slotTagsMap[val];
+        const tagSuffix = tags && tags.length > 0 ? ` [${tags.join('、')}]` : '';
+        html += `<option value="${val}" ${selectedVal === val ? 'selected' : ''}>${val}${dayTag}${tagSuffix}</option>`;
     }
     return html;
 }
