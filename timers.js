@@ -2,6 +2,8 @@
 // TIMERS.JS：計時器輸入、主畫面渲染、時間線、事件分流響鬧與啟動
 // ==========================================
 
+let hasPendingAutoSave = false;
+
 function toHalfWidthDigits(str) {
     return String(str || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
 }
@@ -267,6 +269,7 @@ function startTimer(accId, category, id, options = {}) {
         }
     }
 
+    hasPendingAutoSave = false;
     renderGrid();
     updateTimeline(true);
     saveState();
@@ -678,8 +681,9 @@ function updateTimeline(force = false) {
 
 // 每秒倒數、同秒合併提醒、路線 A/B/C 分流響鬧與 T+10 冷卻智能處理
 function tickTimers() {
-    if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) {
-        return;
+    if (typeof hasFirebase !== 'undefined' && hasFirebase && typeof dbRef !== 'undefined' && dbRef) {
+        if (!isInitialLoadDone) return;
+        if (typeof cloudSyncHoldUntil === 'number' && Date.now() < cloudSyncHoldUntil) return;
     }
 
     const now = getAccurateNow();
@@ -882,7 +886,12 @@ function tickTimers() {
     const isFrontSelectFocused = activeEl && activeEl.classList && activeEl.classList.contains('job-front-select');
 
     if (anyStateChanged) {
+        hasPendingAutoSave = true;
         if (!isTimerInputEditing && !isJobSelectActive && !isFrontSelectFocused) renderGrid();
+    }
+
+    if (hasPendingAutoSave && (typeof isCloudSyncProtected !== 'function' || !isCloudSyncProtected())) {
+        hasPendingAutoSave = false;
         saveState(false);
     }
 
