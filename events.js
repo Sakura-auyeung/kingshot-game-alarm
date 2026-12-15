@@ -1,5 +1,5 @@
 // ==========================================
-// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、統一 UTC/HKT 總掣、整天 UTC 完結才跳日、純桌面通知無頁內彈窗
+// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、底層永遠統一存 UTC（入 HKT 自動轉 UTC）、整天 UTC 完結才跳日
 // ==========================================
 
 const EVENTS_STORAGE_KEY = 'kingshot_events_alarm_v1';
@@ -7,7 +7,7 @@ const EVENTS_DB_PATH = 'events_v1';
 
 const EV_ALLIANCES = ['777', 'ter'];
 
-// 活動時段設定（UTC）
+// 活動時段設定（永遠為 UTC）
 const EV_PLACEHOLDER_SLOTS = {
     swordland: ['02:00', '12:00', '14:00', '19:00'],
     tac: ['02:00', '09:00', '14:00', '19:00', '21:00'],
@@ -92,6 +92,7 @@ let isEvInitDone = false;
 let evDragPayload = null;
 let evBlurRenderTimer = null;
 let evManualEditGraceUntil = 0;
+let evLastLocalSaveAt = 0;
 
 function evInjectStylesIfNeeded() {
     const oldBanner = document.getElementById('evInPageBannerWrap');
@@ -142,8 +143,107 @@ function evInjectStylesIfNeeded() {
     document.head.appendChild(style);
 }
 
-function evMarkEditingActive(ms = 10000) {
+function evMarkEditingActive(ms = 3000) {
     evManualEditGraceUntil = Math.max(evManualEditGraceUntil, Date.now() + ms);
+}
+
+// --- 時間與時區換算工具（底層永遠為 UTC，僅顯示／輸入按 globalTz 轉換）---
+function evParseDateTime(dateStr, timeStr, tz = 'UTC') {
+    if (!dateStr || !timeStr) return null;
+    const dParts = String(dateStr).split('-').map(Number);
+    const tParts = String(timeStr).split(':').map(Number);
+    if (dParts.length !== 3 || tParts.length < 2) return null;
+    const [y, m, d] = dParts;
+    const [hh, mm] = tParts;
+    if (!y || !m || !d || isNaN(hh) || isNaN(mm)) return null;
+
+    const offsetH = (tz === 'HKT') ? 8 : 0;
+    const ms = Date.UTC(y, m - 1, d, hh - offsetH, mm, 0, 0);
+    const dt = new Date(ms);
+    return isNaN(dt.getTime()) ? null : dt;
+}
+
+// 個人活動 Eternity's Reach：底層永遠存 UTC 輪次日期 + UTC 時段時間
+function evParseErSlotUtc(erUtcDateStr, slotUtcTimeStr) {
+    return evParseDateTime(erUtcDateStr, slotUtcTimeStr, 'UTC');
+}
+
+function evFormatPartsInTz(dateObj, tz = 'HKT') {
+    if (!dateObj || isNaN(dateObj.getTime())) return null;
+    const offsetMs = (tz === 'HKT') ? 8 * 3600 * 1000 : 0;
+    const shifted = new Date(dateObj.getTime() + offsetMs);
+    const p = (n) => String(n).padStart(2, '0');
+    const y = shifted.getUTCFullYear();
+    const m = p(shifted.getUTCMonth() + 1);
+    const d = p(shifted.getUTCDate());
+    const hh = p(shifted.getUTCHours());
+    const mm = p(shifted.getUTCMinutes());
+    const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+    return {
+        dateStr: `${y}-${m}-${d}`,
+        shortDate: `${m}/${d}`,
+        mmdd: `${m}-${d}`,
+        timeStr: `${hh}:${mm}`,
+        weekday: weekdays[shifted.getUTCDay()],
+        utcDay: shifted.getUTCDay()
+    };
+}
+
+// 取得某項目在目前介面模式（UTC 或 HKT）下應該顯示的日期與時間
+function evGetDisplayDateTime(utcDateStr, utcTimeStr, displayTz) {
+    if (displayTz !== 'HKT') {
+        return {
+            dateStr: utcDateStr || '',
+            mmdd: evFormatShortDateDisplay(utcDateStr),
+            timeStr: utcTimeStr || ''
+        };
+    }
+    const refTime = utcTimeStr || '12:00';
+    const dt = evParseDateTime(utcDateStr, refTime, 'UTC');
+    if (!dt) {
+        return {
+            dateStr: utcDateStr || '',
+            mmdd: evFormatShortDateDisplay(utcDateStr),
+            timeStr: utcTimeStr || ''
+        };
+    }
+    const hkt = evFormatPartsInTz(dt, 'HKT');
+    return {
+        dateStr: hkt.dateStr,
+        mmdd: hkt.mmdd,
+        timeStr: utcTimeStr ? hkt.timeStr : ''
+    };
+}
+
+// 將使用者輸入的日期＋時間（依目前介面模式 UTC 或 HKT）轉成底層標準 UTC
+function evConvertInputPairToUtc(inputDateStr, inputTimeStr, inputTz) {
+    if (inputTz !== 'HKT') {
+        return { dateStr: inputDateStr, timeStr: inputTimeStr };
+    }
+    const refTime = inputTimeStr || '12:00';
+    const dt = evParseDateTime(inputDateStr, refTime, 'HKT');
+    if (!dt) return { dateStr: inputDateStr, timeStr: inputTimeStr };
+    const utc = evFormatPartsInTz(dt, 'UTC');
+    return {
+        dateStr: utc.dateStr,
+        timeStr: inputTimeStr ? utc.timeStr : ''
+    };
+}
+
+function evConvertSlotTimeFromUtc(utcTimeStr, targetTz) {
+    if (!utcTimeStr) return '';
+    if (targetTz !== 'HKT') return utcTimeStr;
+    const [hh, mm] = utcTimeStr.split(':').map(Number);
+    const nextH = (hh + 8) % 24;
+    return `${String(nextH).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function evConvertSlotTimeToUtc(inputTimeStr, inputTz) {
+    if (!inputTimeStr) return '';
+    if (inputTz !== 'HKT') return inputTimeStr;
+    const [hh, mm] = inputTimeStr.split(':').map(Number);
+    const utcH = (hh - 8 + 24) % 24;
+    return `${String(utcH).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
 // --- 純數字手打日期（畫面顯示 MM-DD，內部存 YYYY-MM-DD）與時間（HHMM -> HH:MM）解析器 ---
@@ -157,7 +257,7 @@ function evFormatShortDateDisplay(dateStr) {
     return m ? m[1] : String(dateStr);
 }
 
-// 若舊資料年份落後於今年（例如 2025-12-15 畫面只顯示 12-15），自動升級為今年，避免誤判過期 1 年
+// 若舊資料年份落後於今年（例如 2025-12-15 畫面只顯示 12-15），自動升級為今年
 function evRepairStaleYear(dateStr) {
     if (!dateStr) return dateStr;
     const m = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -282,108 +382,118 @@ function evScheduleSafeRender() {
         if (document.getElementById('eventsView')?.style.display === 'flex' && !evIsAnyInputFocused()) {
             renderEventsView();
         }
-    }, 160);
+    }, 140);
 }
 
 function evCommitManualDate(inputEl, scope, key, lvIdx = null, syncAllLevels = false) {
-    evMarkEditingActive(8000);
-    let oldVal = '';
-    if (scope === 'er') oldVal = eventsState.personal.eternity.date || '';
-    else if (key === 'cesares' && lvIdx !== null) oldVal = eventsState.alliances[scope].cesares.levels[lvIdx]?.date || '';
-    else oldVal = eventsState.alliances[scope]?.[key]?.date || '';
+    evMarkEditingActive(2500);
+    const gTz = eventsState.globalTz || 'UTC';
 
-    const shortOld = evFormatShortDateDisplay(oldVal);
-    const normalized = evNormalizeManualDateInput(inputEl.value);
-    if (normalized === null || normalized === '') {
-        inputEl.value = shortOld;
+    let targetObj = null;
+    if (scope === 'er') targetObj = eventsState.personal.eternity;
+    else if (key === 'cesares' && lvIdx !== null) targetObj = eventsState.alliances[scope].cesares.levels[lvIdx];
+    else targetObj = eventsState.alliances[scope]?.[key];
+    if (!targetObj) return;
+
+    const dispCur = evGetDisplayDateTime(targetObj.date, targetObj.time || '', gTz);
+    const normalizedInputDate = evNormalizeManualDateInput(inputEl.value);
+    if (normalizedInputDate === null || normalizedInputDate === '') {
+        inputEl.value = dispCur.mmdd;
         return;
     }
 
-    inputEl.value = evFormatShortDateDisplay(normalized);
+    inputEl.value = evFormatShortDateDisplay(normalizedInputDate);
+
+    if (scope === 'er') {
+        eventsState.personal.eternity.date = normalizedInputDate;
+        evSaveState();
+        evScheduleSafeRender();
+        return;
+    }
+
+    const utcPair = evConvertInputPairToUtc(normalizedInputDate, dispCur.timeStr, gTz);
     if (syncAllLevels && key === 'cesares') {
-        evUpdateCesaresUnified(scope, 'date', normalized, true);
-    } else if (normalized !== oldVal) {
-        evUpdateField(scope, key, 'date', normalized, lvIdx, true);
+        const ces = eventsState.alliances[scope]?.cesares;
+        if (ces) {
+            ces.levels.forEach(lvObj => {
+                const lvDisp = evGetDisplayDateTime(lvObj.date, lvObj.time || '', gTz);
+                const lvUtc = evConvertInputPairToUtc(normalizedInputDate, lvDisp.timeStr, gTz);
+                lvObj.date = lvUtc.dateStr;
+                lvObj.tz = 'UTC';
+            });
+            evSaveState();
+            evScheduleSafeRender();
+        }
+    } else if (utcPair.dateStr !== targetObj.date) {
+        evUpdateField(scope, key, 'date', utcPair.dateStr, lvIdx, true);
     }
 }
 
 function evCommitManualTime(inputEl, scope, key, lvIdx = null, syncAllLevels = false) {
-    evMarkEditingActive(8000);
-    let oldVal = '';
-    if (scope === 'er' && lvIdx !== null) oldVal = eventsState.personal.eternity.slots[lvIdx]?.time || '';
-    else if (key === 'cesares' && lvIdx !== null) oldVal = eventsState.alliances[scope].cesares.levels[lvIdx]?.time || '';
-    else oldVal = eventsState.alliances[scope]?.[key]?.time || '';
+    evMarkEditingActive(2500);
+    const gTz = eventsState.globalTz || 'UTC';
 
-    const allowEmpty = (key === 'cesares');
-    const normalized = evNormalizeManualTimeInput(inputEl.value, allowEmpty);
-    if (normalized === null) {
-        inputEl.value = oldVal;
+    if (scope === 'er' && lvIdx !== null) {
+        const slot = eventsState.personal.eternity.slots[lvIdx];
+        if (!slot) return;
+        const dispCurTime = evConvertSlotTimeFromUtc(slot.time, gTz);
+        const normalizedInputTime = evNormalizeManualTimeInput(inputEl.value, false);
+        if (normalizedInputTime === null) {
+            inputEl.value = dispCurTime;
+            return;
+        }
+        inputEl.value = normalizedInputTime;
+        const utcTime = evConvertSlotTimeToUtc(normalizedInputTime, gTz);
+        if (utcTime !== slot.time) {
+            evUpdateField('er', 'eternity', 'time', utcTime, lvIdx, true);
+        }
         return;
     }
 
-    inputEl.value = normalized;
+    const targetObj = (key === 'cesares' && lvIdx !== null)
+        ? eventsState.alliances[scope].cesares.levels[lvIdx]
+        : eventsState.alliances[scope]?.[key];
+    if (!targetObj) return;
+
+    const dispCur = evGetDisplayDateTime(targetObj.date, targetObj.time || '', gTz);
+    const allowEmpty = (key === 'cesares');
+    const normalizedInputTime = evNormalizeManualTimeInput(inputEl.value, allowEmpty);
+    if (normalizedInputTime === null) {
+        inputEl.value = dispCur.timeStr;
+        return;
+    }
+
+    inputEl.value = normalizedInputTime;
+    const utcPair = evConvertInputPairToUtc(dispCur.dateStr, normalizedInputTime, gTz);
+
     if (syncAllLevels && key === 'cesares') {
-        evUpdateCesaresUnified(scope, 'time', normalized, true);
-    } else if (normalized !== oldVal) {
-        evUpdateField(scope, key, 'time', normalized, lvIdx, true);
+        const ces = eventsState.alliances[scope]?.cesares;
+        if (ces) {
+            ces.levels.forEach(lvObj => {
+                const lvDisp = evGetDisplayDateTime(lvObj.date, lvObj.time || '', gTz);
+                const lvUtc = evConvertInputPairToUtc(lvDisp.dateStr, normalizedInputTime, gTz);
+                lvObj.date = lvUtc.dateStr;
+                lvObj.time = lvUtc.timeStr;
+                lvObj.tz = 'UTC';
+            });
+            evSaveState();
+            evScheduleSafeRender();
+        }
+    } else if (utcPair.timeStr !== targetObj.time || utcPair.dateStr !== targetObj.date) {
+        targetObj.date = utcPair.dateStr;
+        targetObj.time = utcPair.timeStr;
+        targetObj.tz = 'UTC';
+        evSaveState();
+        evScheduleSafeRender();
     }
 }
 
 function evHandleManualKeydown(event, inputEl) {
-    evMarkEditingActive(10000);
+    evMarkEditingActive(4000);
     if (event.key === 'Enter' || event.key === 'Escape') {
         event.preventDefault();
         inputEl.blur();
     }
-}
-
-// --- 時間與時區換算工具（UTC ⇄ HKT）---
-function evParseDateTime(dateStr, timeStr, tz = 'UTC') {
-    if (!dateStr || !timeStr) return null;
-    const dParts = String(dateStr).split('-').map(Number);
-    const tParts = String(timeStr).split(':').map(Number);
-    if (dParts.length !== 3 || tParts.length < 2) return null;
-    const [y, m, d] = dParts;
-    const [hh, mm] = tParts;
-    if (!y || !m || !d || isNaN(hh) || isNaN(mm)) return null;
-
-    const offsetH = (tz === 'HKT') ? 8 : 0;
-    const ms = Date.UTC(y, m - 1, d, hh - offsetH, mm, 0, 0);
-    const dt = new Date(ms);
-    return isNaN(dt.getTime()) ? null : dt;
-}
-
-// 個人活動 Eternity's Reach：在 HKT 模式下 00:00~05:59 為該輪 UTC 日期之翌日清晨 (+1 日)
-function evParseErSlotDate(erDateStr, slotTimeStr, tz = 'UTC') {
-    const baseDt = evParseDateTime(erDateStr, slotTimeStr, tz);
-    if (!baseDt) return null;
-    if (tz === 'HKT') {
-        const hh = Number(String(slotTimeStr).split(':')[0]);
-        if (!isNaN(hh) && hh < 8) {
-            return new Date(baseDt.getTime() + 24 * 3600 * 1000);
-        }
-    }
-    return baseDt;
-}
-
-function evFormatPartsInTz(dateObj, tz = 'HKT') {
-    if (!dateObj || isNaN(dateObj.getTime())) return null;
-    const offsetMs = (tz === 'HKT') ? 8 * 3600 * 1000 : 0;
-    const shifted = new Date(dateObj.getTime() + offsetMs);
-    const p = (n) => String(n).padStart(2, '0');
-    const y = shifted.getUTCFullYear();
-    const m = p(shifted.getUTCMonth() + 1);
-    const d = p(shifted.getUTCDate());
-    const hh = p(shifted.getUTCHours());
-    const mm = p(shifted.getUTCMinutes());
-    const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
-    return {
-        dateStr: `${y}-${m}-${d}`,
-        shortDate: `${m}/${d}`,
-        timeStr: `${hh}:${mm}`,
-        weekday: weekdays[shifted.getUTCDay()],
-        utcDay: shifted.getUTCDay()
-    };
 }
 
 // 計算該活動所屬 UTC 日期完全結束的時間戳（即翌日 00:00:00 UTC）
@@ -403,17 +513,17 @@ function evGetUtcDayEndMsFromDateStr(dateStr) {
     return Date.UTC(y, m - 1, d + 1, 0, 0, 0, 0);
 }
 
-function evAddDaysToUtcAndFormat(dateObj, addDays, targetTz) {
+function evAddDaysToUtc(dateObj, addDays) {
     const utcInfo = evFormatPartsInTz(dateObj, 'UTC');
     if (!utcInfo) return null;
     const [y, m, d] = utcInfo.dateStr.split('-').map(Number);
     const [hh, mm] = utcInfo.timeStr.split(':').map(Number);
     const nextUtcMs = Date.UTC(y, m - 1, d + addDays, hh, mm, 0, 0);
-    return evFormatPartsInTz(new Date(nextUtcMs), targetTz);
+    return evFormatPartsInTz(new Date(nextUtcMs), 'UTC');
 }
 
 // 維京專用：嚴格鎖定下一個 UTC 星期二(2) 或 星期四(4)，永不跳去其他星期
-function evGetNextVikingDateInTz(curDt, targetTz) {
+function evGetNextVikingUtc(curDt) {
     const utcInfo = evFormatPartsInTz(curDt, 'UTC');
     if (!utcInfo) return null;
     const [y, m, d] = utcInfo.dateStr.split('-').map(Number);
@@ -434,7 +544,7 @@ function evGetNextVikingDateInTz(curDt, targetTz) {
         }
     }
     const nextUtcMs = Date.UTC(y, m - 1, d + stepDays, hh, mm, 0, 0);
-    return evFormatPartsInTz(new Date(nextUtcMs), targetTz);
+    return evFormatPartsInTz(new Date(nextUtcMs), 'UTC');
 }
 
 function evFormatShortCountdown(ms) {
@@ -448,14 +558,6 @@ function evFormatShortCountdown(ms) {
     if (d > 0) return `${d}天 ${p(h)}:${p(m)}`;
     if (h > 0) return `${h}:${p(m)}:${p(s)}`;
     return `${p(m)}:${p(s)}`;
-}
-
-function evConvertSlotTimeFromUtc(utcTimeStr, targetTz) {
-    if (!utcTimeStr) return '';
-    if (targetTz !== 'HKT') return utcTimeStr;
-    const [hh, mm] = utcTimeStr.split(':').map(Number);
-    const nextH = (hh + 8) % 24;
-    return `${String(nextH).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
 function evGetDueClass(startDate, now) {
@@ -492,31 +594,29 @@ function evAreCesaresLevelsUniform(ces) {
     );
 }
 
-// 將單一項目由 fromTz 統一轉至 toTz
-function evConvertItemToTz(obj, key, fromTz, toTz) {
+// 舊資料兼容：如以前曾存成 HKT，讀入時一次性統一轉回標準 UTC
+function evNormalizeLegacyItemToUtc(obj, key, fallbackTz) {
     if (!obj) return;
     if (obj.date) obj.date = evRepairStaleYear(obj.date);
-    const srcTz = fromTz || obj.tz || 'UTC';
-    if (srcTz === toTz) {
-        obj.tz = toTz;
-        return;
+    const srcTz = obj.tz || fallbackTz || 'UTC';
+    if (srcTz === 'HKT') {
+        const dt = evParseDateTime(obj.date, obj.time, 'HKT');
+        if (key === 'swordland' || key === 'tac') {
+            const baseList = EV_PLACEHOLDER_SLOTS[key];
+            const idx = baseList.findIndex(t => evConvertSlotTimeFromUtc(t, 'HKT') === obj.time);
+            if (idx >= 0) obj.time = baseList[idx];
+            else if (dt) obj.time = evFormatPartsInTz(dt, 'UTC').timeStr;
+            if (dt) obj.date = evFormatPartsInTz(dt, 'UTC').dateStr;
+        } else if (dt) {
+            const conv = evFormatPartsInTz(dt, 'UTC');
+            obj.date = conv.dateStr;
+            obj.time = conv.timeStr;
+        }
     }
-    const dt = evParseDateTime(obj.date, obj.time, srcTz);
-    obj.tz = toTz;
-    if (key === 'swordland' || key === 'tac') {
-        const baseList = EV_PLACEHOLDER_SLOTS[key];
-        const idx = baseList.findIndex(t => evConvertSlotTimeFromUtc(t, srcTz) === obj.time);
-        if (idx >= 0) obj.time = evConvertSlotTimeFromUtc(baseList[idx], toTz);
-        else if (dt) obj.time = evFormatPartsInTz(dt, toTz).timeStr;
-        if (dt) obj.date = evFormatPartsInTz(dt, toTz).dateStr;
-    } else if (dt) {
-        const conv = evFormatPartsInTz(dt, toTz);
-        obj.date = conv.dateStr;
-        obj.time = conv.timeStr;
-    }
+    obj.tz = 'UTC';
 }
 
-// --- Firebase 與本地讀寫 ---
+// --- Firebase 與本地讀寫（永遠只存 UTC）---
 function evMergeWithDefaults(raw) {
     const def = evCreateDefaultState();
     if (!raw || typeof raw !== 'object') return def;
@@ -530,23 +630,19 @@ function evMergeWithDefaults(raw) {
 
         ['bt', 'swordland', 'tac', 'viking'].forEach(key => {
             if (srcAl[key]) {
-                const itemTz = srcAl[key].tz || gTz;
                 def.alliances[al][key] = {
                     ...def.alliances[al][key],
                     ...srcAl[key],
                     date: evRepairStaleYear(srcAl[key].date || def.alliances[al][key].date),
                     lit: Array.isArray(srcAl[key].lit) ? [...srcAl[key].lit] : []
                 };
-                evConvertItemToTz(def.alliances[al][key], key, itemTz, gTz);
-            } else {
-                def.alliances[al][key].tz = gTz;
+                evNormalizeLegacyItemToUtc(def.alliances[al][key], key, gTz);
             }
         });
 
         const sw = def.alliances[al].swordland;
-        const validSwTimes = EV_PLACEHOLDER_SLOTS.swordland.map(t => evConvertSlotTimeFromUtc(t, gTz));
-        if (!validSwTimes.includes(sw.time)) {
-            sw.time = evConvertSlotTimeFromUtc(EV_PLACEHOLDER_SLOTS.swordland[2], gTz);
+        if (!EV_PLACEHOLDER_SLOTS.swordland.includes(sw.time)) {
+            sw.time = EV_PLACEHOLDER_SLOTS.swordland[2];
         }
 
         if (srcAl.cesares) {
@@ -556,7 +652,6 @@ function evMergeWithDefaults(raw) {
             if (Array.isArray(srcAl.cesares.levels)) {
                 cesDef.levels = cesDef.levels.map((lvDef, idx) => {
                     const srcLv = srcAl.cesares.levels[idx] || {};
-                    const lvTz = srcLv.tz || gTz;
                     const merged = {
                         ...lvDef,
                         ...srcLv,
@@ -564,7 +659,7 @@ function evMergeWithDefaults(raw) {
                         lv: idx + 1,
                         checked: !!srcLv.checked
                     };
-                    evConvertItemToTz(merged, 'cesares', lvTz, gTz);
+                    evNormalizeLegacyItemToUtc(merged, 'cesares', gTz);
                     return merged;
                 });
             }
@@ -578,35 +673,28 @@ function evMergeWithDefaults(raw) {
 
     const srcEr = raw.personal?.eternity;
     if (srcEr) {
-        const oldErTz = srcEr.tz || gTz;
+        const oldErTz = srcEr.tz || 'UTC';
         def.personal.eternity.date = evRepairStaleYear(srcEr.date || def.personal.eternity.date);
-        def.personal.eternity.tz = gTz;
+        def.personal.eternity.tz = 'UTC';
         def.personal.eternity.expanded = !!srcEr.expanded;
 
         const litByUtcSlot = {};
         if (Array.isArray(srcEr.slots)) {
             srcEr.slots.forEach((s, i) => {
                 if (s && Array.isArray(s.lit) && s.lit.length > 0) {
-                    const utcMatch = EV_PLACEHOLDER_SLOTS.eternity.find(u => evConvertSlotTimeFromUtc(u, oldErTz) === s.time)
-                        || EV_PLACEHOLDER_SLOTS.eternity[i];
+                    const utcMatch = EV_PLACEHOLDER_SLOTS.eternity.find(u =>
+                        u === s.time || evConvertSlotTimeFromUtc(u, oldErTz) === s.time
+                    ) || EV_PLACEHOLDER_SLOTS.eternity[i];
                     if (utcMatch) litByUtcSlot[utcMatch] = [...s.lit];
                 }
             });
         }
 
-        def.personal.eternity.slots = EV_PLACEHOLDER_SLOTS.eternity.map((utcT, idx) => {
-            const dispT = evConvertSlotTimeFromUtc(utcT, gTz);
-            return {
-                idx,
-                time: dispT,
-                lit: litByUtcSlot[utcT] ? [...litByUtcSlot[utcT]] : []
-            };
-        });
-    } else {
-        def.personal.eternity.tz = gTz;
-        def.personal.eternity.slots.forEach((s, i) => {
-            s.time = evConvertSlotTimeFromUtc(EV_PLACEHOLDER_SLOTS.eternity[i], gTz);
-        });
+        def.personal.eternity.slots = EV_PLACEHOLDER_SLOTS.eternity.map((utcT, idx) => ({
+            idx,
+            time: utcT,
+            lit: litByUtcSlot[utcT] ? [...litByUtcSlot[utcT]] : []
+        }));
     }
 
     if (typeof raw.updatedAt === 'number') def.updatedAt = raw.updatedAt;
@@ -614,7 +702,9 @@ function evMergeWithDefaults(raw) {
 }
 
 function evSaveState() {
-    eventsState.updatedAt = Date.now();
+    const nowTs = Date.now();
+    eventsState.updatedAt = nowTs;
+    evLastLocalSaveAt = nowTs;
     try {
         localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(eventsState));
     } catch (e) {}
@@ -637,9 +727,12 @@ function initEventsAlarm() {
     if (typeof hasFirebase !== 'undefined' && hasFirebase && typeof db !== 'undefined' && db) {
         evDbRef = db.ref(EVENTS_DB_PATH);
         evDbRef.on('value', (snap) => {
+            if (Date.now() - evLastLocalSaveAt < 2500) return;
             const val = snap.val();
             if (val && typeof val === 'object') {
+                const keepLocalTz = eventsState.globalTz || 'UTC';
                 eventsState = evMergeWithDefaults(val);
+                eventsState.globalTz = keepLocalTz;
                 try {
                     localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(eventsState));
                 } catch (e) {}
@@ -654,7 +747,6 @@ function initEventsAlarm() {
 // --- 互動操作：人頭點亮 / 拖拉互斥 ---
 function evToggleAvatar(scope, subKey, accId) {
     if (typeof ensureAudioContextUnlocked === 'function') ensureAudioContextUnlocked();
-    evMarkEditingActive(4000);
 
     if (scope === '777' || scope === 'ter') {
         const otherScope = scope === '777' ? 'ter' : '777';
@@ -735,7 +827,6 @@ function evOnDrop(event, targetScope, targetSubKey, zoneEl) {
 
     const { scope, subKey, accId } = evDragPayload;
     evDragPayload = null;
-    evMarkEditingActive(4000);
 
     if ((targetScope === '777' || targetScope === 'ter') && (scope === '777' || scope === 'ter')) {
         if (subKey !== String(targetSubKey)) return;
@@ -781,9 +872,8 @@ function evOnDrop(event, targetScope, targetSubKey, zoneEl) {
     }
 }
 
-// --- 輸入、Cesares 統一/分開切換、全局時區總掣與摺疊操作 ---
+// --- 輸入、Cesares 統一/分開切換、純顯示時區總掣與摺疊操作 ---
 function evUpdateField(scope, key, field, val, lvIdx = null, deferRender = false) {
-    evMarkEditingActive(8000);
     if (scope === 'er') {
         const er = eventsState.personal.eternity;
         if (field === 'date') er.date = val;
@@ -800,21 +890,6 @@ function evUpdateField(scope, key, field, val, lvIdx = null, deferRender = false
     } else {
         eventsState.alliances[scope][key][field] = val;
     }
-    evSaveState();
-    if (deferRender) {
-        evScheduleSafeRender();
-    } else {
-        renderEventsView();
-    }
-}
-
-function evUpdateCesaresUnified(al, field, val, deferRender = false) {
-    evMarkEditingActive(8000);
-    const ces = eventsState.alliances[al]?.cesares;
-    if (!ces) return;
-    ces.levels.forEach(lvObj => {
-        lvObj[field] = val;
-    });
     evSaveState();
     if (deferRender) {
         evScheduleSafeRender();
@@ -840,7 +915,7 @@ function evSetCesaresSplitMode(al, split, copyFromLv1 = false) {
             if (i > 0) {
                 lvObj.date = base.date;
                 lvObj.time = base.time;
-                lvObj.tz = base.tz;
+                lvObj.tz = 'UTC';
             }
         });
     }
@@ -849,30 +924,13 @@ function evSetCesaresSplitMode(al, split, copyFromLv1 = false) {
     renderEventsView();
 }
 
-// 唯一全局時區總開關（UTC ⇄ HKT）：一按全頁所有活動同步換算
+// 純切換介面顯示／輸入時區（UTC ⇄ HKT）：完全唔改動任何已存日期與時間
 function evToggleGlobalTz() {
     const oldTz = eventsState.globalTz || 'UTC';
-    const newTz = oldTz === 'UTC' ? 'HKT' : 'UTC';
-    eventsState.globalTz = newTz;
-
-    EV_ALLIANCES.forEach(al => {
-        const block = eventsState.alliances[al];
-        ['bt', 'swordland', 'tac', 'viking'].forEach(key => {
-            evConvertItemToTz(block[key], key, block[key].tz || oldTz, newTz);
-        });
-        block.cesares.levels.forEach(lvObj => {
-            evConvertItemToTz(lvObj, 'cesares', lvObj.tz || oldTz, newTz);
-        });
-    });
-
-    const er = eventsState.personal.eternity;
-    if (er.date) er.date = evRepairStaleYear(er.date);
-    er.tz = newTz;
-    er.slots.forEach((slot, i) => {
-        slot.time = evConvertSlotTimeFromUtc(EV_PLACEHOLDER_SLOTS.eternity[i], newTz);
-    });
-
-    evSaveState();
+    eventsState.globalTz = oldTz === 'UTC' ? 'HKT' : 'UTC';
+    try {
+        localStorage.setItem(EVENTS_STORAGE_KEY, JSON.stringify(eventsState));
+    } catch (e) {}
     renderEventsView();
 }
 
@@ -886,11 +944,10 @@ function evToggleExpand(scope, key) {
     renderEventsView();
 }
 
-// --- 蒐集所有已啟用且尚未結束的活動項目供頂部條與背景響鬧使用 ---
+// --- 蒐集所有已啟用且尚未結束的活動項目（統一以標準 UTC 解析）---
 function evCollectActiveEntries(nowRef = null) {
     const entries = [];
     const accOrder = typeof accounts !== 'undefined' ? accounts.map(a => a.id) : ['h', 'z', 'p'];
-    const gTz = eventsState.globalTz || 'UTC';
     const nowMs = (nowRef || (typeof getAccurateNow === 'function' ? getAccurateNow() : new Date())).getTime();
 
     EV_ALLIANCES.forEach(al => {
@@ -901,7 +958,7 @@ function evCollectActiveEntries(nowRef = null) {
             const obj = block[key];
             const lit = (obj.lit || []).filter(id => accOrder.includes(id));
             if (lit.length === 0) return;
-            const startDate = evParseDateTime(obj.date, obj.time, obj.tz || gTz);
+            const startDate = evParseDateTime(obj.date, obj.time, 'UTC');
             if (!startDate) return;
             const meta = EV_ALLIANCE_META[key];
             if (nowMs >= startDate.getTime() + meta.durationMin * 60 * 1000) return;
@@ -914,8 +971,7 @@ function evCollectActiveEntries(nowRef = null) {
                 icon: meta.icon,
                 durationMin: meta.durationMin,
                 lit,
-                startDate,
-                tz: obj.tz || gTz
+                startDate
             });
         });
 
@@ -924,7 +980,7 @@ function evCollectActiveEntries(nowRef = null) {
         if (cesLit.length > 0) {
             ces.levels.forEach((lvObj, idx) => {
                 if (!lvObj.checked) return;
-                const startDate = evParseDateTime(lvObj.date, lvObj.time, lvObj.tz || gTz);
+                const startDate = evParseDateTime(lvObj.date, lvObj.time, 'UTC');
                 if (!startDate) return;
                 if (nowMs >= startDate.getTime() + EV_ALLIANCE_META.cesares.durationMin * 60 * 1000) return;
                 entries.push({
@@ -938,8 +994,7 @@ function evCollectActiveEntries(nowRef = null) {
                     icon: EV_ALLIANCE_META.cesares.icon,
                     durationMin: EV_ALLIANCE_META.cesares.durationMin,
                     lit: cesLit,
-                    startDate,
-                    tz: lvObj.tz || gTz
+                    startDate
                 });
             });
         }
@@ -949,7 +1004,7 @@ function evCollectActiveEntries(nowRef = null) {
     er.slots.forEach((slot, idx) => {
         const lit = (slot.lit || []).filter(id => accOrder.includes(id));
         if (lit.length === 0) return;
-        const startDate = evParseErSlotDate(er.date, slot.time, er.tz || gTz);
+        const startDate = evParseErSlotUtc(er.date, slot.time);
         if (!startDate) return;
         if (nowMs >= startDate.getTime() + 60 * 60 * 1000) return;
         entries.push({
@@ -962,8 +1017,7 @@ function evCollectActiveEntries(nowRef = null) {
             icon: "./assets/Eternity's Reach.png",
             durationMin: 60,
             lit,
-            startDate,
-            tz: er.tz || gTz
+            startDate
         });
     });
 
@@ -1034,7 +1088,7 @@ function tickEventAlarms() {
     const entries = evCollectActiveEntries(now);
     const displayItems = evBuildUpcomingDisplayItems(entries);
 
-    // 1. 更新頂部倒數與發送桌面通知（不彈任何頁內 POP UP）
+    // 1. 更新頂部倒數與發送桌面通知（無頁內 POP UP）
     displayItems.forEach(item => {
         const startMs = item.startDate.getTime();
         const diff = startMs - nowMs;
@@ -1089,31 +1143,28 @@ function tickEventAlarms() {
         }
     });
 
-    // 若使用者正在編輯輸入框或剛輸入完日期/時間/點燈（編輯緩衝期內），暫緩自動更新
+    // 若使用者正在輸入框內打字，暫緩重刷避免打斷輸入
     if (evIsAnyInputFocused() || nowMs < evManualEditGraceUntil) {
         return;
     }
 
-    const gTz = eventsState.globalTz || 'UTC';
-
-    // 2. 聯盟活動：單場完場先熄燈，整天 UTC 結束（00:00 UTC）先跳去下一輪日期
+    // 2. 聯盟活動：全部以標準 UTC 判斷完場熄燈與整天 UTC 完結跳日
     EV_ALLIANCES.forEach(al => {
         const block = eventsState.alliances[al];
 
         // Bear Hunt：維持亮燈狀態，整天 UTC 完結才跳 +2 天
-        const btTz = block.bt.tz || gTz;
-        const btStart = evParseDateTime(block.bt.date, block.bt.time, btTz);
+        const btStart = evParseDateTime(block.bt.date, block.bt.time, 'UTC');
         if (btStart) {
             const btUtcDayEndMs = evGetUtcDayEndMsFromDateObj(btStart);
             if (btUtcDayEndMs > 0 && nowMs >= btUtcDayEndMs) {
                 let curDt = btStart;
                 let guard = 0;
                 while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 60) {
-                    const nextParts = evAddDaysToUtcAndFormat(curDt, 2, btTz);
+                    const nextParts = evAddDaysToUtc(curDt, 2);
                     if (!nextParts) break;
                     block.bt.date = nextParts.dateStr;
                     block.bt.time = nextParts.timeStr;
-                    curDt = evParseDateTime(block.bt.date, block.bt.time, btTz);
+                    curDt = evParseDateTime(block.bt.date, block.bt.time, 'UTC');
                     guard++;
                     changed = true;
                 }
@@ -1121,8 +1172,7 @@ function tickEventAlarms() {
         }
 
         // Swordland Showdown：完場先熄燈，整天 UTC 完結才跳 +14 天
-        const swTz = block.swordland.tz || gTz;
-        const swStart = evParseDateTime(block.swordland.date, block.swordland.time, swTz);
+        const swStart = evParseDateTime(block.swordland.date, block.swordland.time, 'UTC');
         if (swStart) {
             if (nowMs >= swStart.getTime() + EV_ALLIANCE_META.swordland.durationMin * 60 * 1000 && (block.swordland.lit || []).length > 0) {
                 block.swordland.lit = [];
@@ -1133,10 +1183,10 @@ function tickEventAlarms() {
                 let curDt = swStart;
                 let guard = 0;
                 while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 30) {
-                    const nextParts = evAddDaysToUtcAndFormat(curDt, 14, swTz);
+                    const nextParts = evAddDaysToUtc(curDt, 14);
                     if (!nextParts) break;
                     block.swordland.date = nextParts.dateStr;
-                    curDt = evParseDateTime(block.swordland.date, block.swordland.time, swTz);
+                    curDt = evParseDateTime(block.swordland.date, block.swordland.time, 'UTC');
                     guard++;
                     changed = true;
                 }
@@ -1144,8 +1194,7 @@ function tickEventAlarms() {
         }
 
         // Tri-Alliance Clash：完場先熄燈，整天 UTC 完結才跳 +28 天
-        const tacTz = block.tac.tz || gTz;
-        const tacStart = evParseDateTime(block.tac.date, block.tac.time, tacTz);
+        const tacStart = evParseDateTime(block.tac.date, block.tac.time, 'UTC');
         if (tacStart) {
             if (nowMs >= tacStart.getTime() + EV_ALLIANCE_META.tac.durationMin * 60 * 1000 && (block.tac.lit || []).length > 0) {
                 block.tac.lit = [];
@@ -1156,10 +1205,10 @@ function tickEventAlarms() {
                 let curDt = tacStart;
                 let guard = 0;
                 while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 20) {
-                    const nextParts = evAddDaysToUtcAndFormat(curDt, 28, tacTz);
+                    const nextParts = evAddDaysToUtc(curDt, 28);
                     if (!nextParts) break;
                     block.tac.date = nextParts.dateStr;
-                    curDt = evParseDateTime(block.tac.date, block.tac.time, tacTz);
+                    curDt = evParseDateTime(block.tac.date, block.tac.time, 'UTC');
                     guard++;
                     changed = true;
                 }
@@ -1167,8 +1216,7 @@ function tickEventAlarms() {
         }
 
         // Viking Vengeance：完場先熄燈，整天 UTC 完結才嚴格跳下一個 UTC 星期二/四
-        const vkTz = block.viking.tz || gTz;
-        const vkStart = evParseDateTime(block.viking.date, block.viking.time, vkTz);
+        const vkStart = evParseDateTime(block.viking.date, block.viking.time, 'UTC');
         if (vkStart) {
             if (nowMs >= vkStart.getTime() + EV_ALLIANCE_META.viking.durationMin * 60 * 1000 && (block.viking.lit || []).length > 0) {
                 block.viking.lit = [];
@@ -1179,10 +1227,10 @@ function tickEventAlarms() {
                 let curDt = vkStart;
                 let guard = 0;
                 while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 30) {
-                    const nextParts = evGetNextVikingDateInTz(curDt, vkTz);
+                    const nextParts = evGetNextVikingUtc(curDt);
                     if (!nextParts) break;
                     block.viking.date = nextParts.dateStr;
-                    curDt = evParseDateTime(block.viking.date, block.viking.time, vkTz);
+                    curDt = evParseDateTime(block.viking.date, block.viking.time, 'UTC');
                     guard++;
                     changed = true;
                 }
@@ -1194,7 +1242,7 @@ function tickEventAlarms() {
         if ((ces.lit || []).length > 0) {
             ces.levels.forEach(lvObj => {
                 if (!lvObj.checked) return;
-                const lvStart = evParseDateTime(lvObj.date, lvObj.time, lvObj.tz || gTz);
+                const lvStart = evParseDateTime(lvObj.date, lvObj.time, 'UTC');
                 if (lvStart && nowMs >= lvStart.getTime() + EV_ALLIANCE_META.cesares.durationMin * 60 * 1000) {
                     lvObj.checked = false;
                     changed = true;
@@ -1210,11 +1258,9 @@ function tickEventAlarms() {
 
     // 3. 個人活動 Eternity's Reach：單一時段完場只熄該時段燈，整天 UTC 完結（00:00 UTC）先跳 +14 天
     const er = eventsState.personal.eternity;
-    const erTz = er.tz || gTz;
-
     er.slots.forEach(slot => {
         if ((slot.lit || []).length === 0) return;
-        const sStart = evParseErSlotDate(er.date, slot.time, erTz);
+        const sStart = evParseErSlotUtc(er.date, slot.time);
         if (!sStart) return;
         const sEndMs = sStart.getTime() + 60 * 60 * 1000;
         if (nowMs >= sEndMs) {
@@ -1301,19 +1347,21 @@ function evRenderAllianceColumn(al, now) {
         const meta = EV_ALLIANCE_META[key];
         const lit = obj.lit || [];
         const hasLit = lit.length > 0;
-        const startDate = evParseDateTime(obj.date, obj.time, obj.tz || gTz);
+        const startDate = evParseDateTime(obj.date, obj.time, 'UTC');
         const dueClass = (hasLit && startDate) ? evGetDueClass(startDate, now) : '';
         const isDropdown = (key === 'swordland' || key === 'tac');
+        const disp = evGetDisplayDateTime(obj.date, obj.time, gTz);
 
         let timeInputHtml = '';
         if (isDropdown) {
             const baseSlots = EV_PLACEHOLDER_SLOTS[key];
             const isConfirmed = (key === 'swordland');
             const optionsHtml = baseSlots.map((utcT, idx) => {
-                const dispT = evConvertSlotTimeFromUtc(utcT, obj.tz || gTz);
-                const selected = obj.time === dispT ? 'selected' : '';
-                const label = isConfirmed ? dispT : `${dispT} (佔位${idx + 1})`;
-                return `<option value="${dispT}" ${selected}>${label}</option>`;
+                const dispT = evConvertSlotTimeFromUtc(utcT, gTz);
+                const nextDayTag = (gTz === 'HKT' && Number(utcT.split(':')[0]) >= 16) ? ' (+1日)' : '';
+                const selected = obj.time === utcT ? 'selected' : '';
+                const label = isConfirmed ? `${dispT}${nextDayTag}` : `${dispT}${nextDayTag} (佔位${idx + 1})`;
+                return `<option value="${utcT}" ${selected}>${label}</option>`;
             }).join('');
             timeInputHtml = `
                 <select class="ev-time-select" onfocus="evMarkEditingActive()" onchange="evUpdateField('${al}', '${key}', 'time', this.value)">
@@ -1322,8 +1370,8 @@ function evRenderAllianceColumn(al, now) {
             `;
         } else {
             timeInputHtml = `
-                <input type="text" inputmode="numeric" class="ev-time-input" value="${obj.time || ''}"
-                    placeholder="HHMM" maxlength="5" title="直打 4 碼時間（例：1900 ➔ 19:00）"
+                <input type="text" inputmode="numeric" class="ev-time-input" value="${disp.timeStr}"
+                    placeholder="HHMM" maxlength="5" title="直打 4 碼 ${gTz} 時間（例：1900 ➔ 19:00，底層自動存 UTC）"
                     onfocus="evMarkEditingActive(); this.select()"
                     onkeydown="evHandleManualKeydown(event, this)"
                     onblur="evCommitManualTime(this, '${al}', '${key}')">
@@ -1347,9 +1395,9 @@ function evRenderAllianceColumn(al, now) {
                 </div>
                 <div class="ev-datetime-line">
                     <input type="text" inputmode="numeric" class="ev-date-input"
-                        value="${evFormatShortDateDisplay(obj.date)}"
+                        value="${disp.mmdd}"
                         placeholder="MMDD" maxlength="10"
-                        title="目前時區：${gTz} · 完整日期 ${obj.date || ''} · 直打 4 碼月日"
+                        title="目前輸入時區：${gTz}（底層存 UTC ${obj.date || ''} ${obj.time || ''}）"
                         onfocus="evMarkEditingActive(); this.select()"
                         onkeydown="evHandleManualKeydown(event, this)"
                         onblur="evCommitManualDate(this, '${al}', '${key}')">
@@ -1370,7 +1418,7 @@ function evRenderAllianceColumn(al, now) {
     const checkedLvNums = [];
     checkedLevels.forEach(l => {
         checkedLvNums.push(l.lv);
-        const dt = evParseDateTime(l.date, l.time, l.tz || gTz);
+        const dt = evParseDateTime(l.date, l.time, 'UTC');
         if (dt && (!nextCesDate || dt < nextCesDate)) {
             nextCesDate = dt;
         }
@@ -1391,8 +1439,9 @@ function evRenderAllianceColumn(al, now) {
     let cesDrawerHtml = '';
     if (ces.expanded) {
         if (!isSplit) {
-            const base = ces.levels[0] || { date: '', time: '', tz: gTz };
-            const baseDt = evParseDateTime(base.date, base.time, base.tz || gTz);
+            const base = ces.levels[0] || { date: '', time: '' };
+            const baseDisp = evGetDisplayDateTime(base.date, base.time, gTz);
+            const baseDt = evParseDateTime(base.date, base.time, 'UTC');
             const hktBase = baseDt ? evFormatPartsInTz(baseDt, 'HKT') : null;
 
             cesDrawerHtml = `
@@ -1411,14 +1460,14 @@ function evRenderAllianceColumn(al, now) {
                     </div>
                     <div class="ev-datetime-line">
                         <input type="text" inputmode="numeric" class="ev-date-input"
-                            value="${evFormatShortDateDisplay(base.date)}"
+                            value="${baseDisp.mmdd}"
                             placeholder="MMDD" maxlength="10"
-                            title="目前時區：${gTz} · 完整日期 ${base.date || ''} · 同步套用至 LV1–5"
+                            title="目前輸入時區：${gTz}（底層存 UTC ${base.date || ''}）· 同步套用至 LV1–5"
                             onfocus="evMarkEditingActive(); this.select()"
                             onkeydown="evHandleManualKeydown(event, this)"
                             onblur="evCommitManualDate(this, '${al}', 'cesares', 0, true)">
                         <input type="text" inputmode="numeric" class="ev-time-input"
-                            value="${base.time || ''}"
+                            value="${baseDisp.timeStr}"
                             placeholder="HHMM" maxlength="5"
                             title="直打 4 碼時間（${gTz}）· 同步套用至 LV1–5"
                             onfocus="evMarkEditingActive(); this.select()"
@@ -1432,12 +1481,13 @@ function evRenderAllianceColumn(al, now) {
             cesDrawerHtml = `
                 <div class="ev-drawer">
                     <div class="ev-cesares-toolbar">
-                        <span style="font-size:11px; font-weight:700; color:var(--cocoa-light);">各層自訂時間（${gTz}）</span>
+                        <span style="font-size:11px; font-weight:700; color:var(--cocoa-light);">各層自訂時間（輸入 ${gTz} · 存 UTC）</span>
                         <button type="button" class="ev-mode-btn active" title="將 LV1 日期與時間複製到 LV2–5 並切回統一模式"
                             onclick="evSetCesaresSplitMode('${al}', false, true)">🔗 全部套用 LV1</button>
                     </div>
                     ${ces.levels.map((lvObj, idx) => {
-                        const lvDate = evParseDateTime(lvObj.date, lvObj.time, lvObj.tz || gTz);
+                        const lvDisp = evGetDisplayDateTime(lvObj.date, lvObj.time, gTz);
+                        const lvDate = evParseDateTime(lvObj.date, lvObj.time, 'UTC');
                         const hktLv = lvDate ? evFormatPartsInTz(lvDate, 'HKT') : null;
                         return `
                             <div class="ev-cesares-row ${lvObj.checked ? 'checked' : ''}">
@@ -1448,14 +1498,14 @@ function evRenderAllianceColumn(al, now) {
                                 </label>
                                 <div class="ev-cesares-inputs">
                                     <input type="text" inputmode="numeric" class="ev-date-input compact"
-                                        value="${evFormatShortDateDisplay(lvObj.date)}"
+                                        value="${lvDisp.mmdd}"
                                         placeholder="MMDD" maxlength="10"
-                                        title="完整日期 ${lvObj.date || ''}"
+                                        title="底層存 UTC ${lvObj.date || ''}"
                                         onfocus="evMarkEditingActive(); this.select()"
                                         onkeydown="evHandleManualKeydown(event, this)"
                                         onblur="evCommitManualDate(this, '${al}', 'cesares', ${idx})">
                                     <input type="text" inputmode="numeric" class="ev-time-input compact"
-                                        value="${lvObj.time || ''}"
+                                        value="${lvDisp.timeStr}"
                                         placeholder="HHMM" maxlength="5"
                                         onfocus="evMarkEditingActive(); this.select()"
                                         onkeydown="evHandleManualKeydown(event, this)"
@@ -1519,7 +1569,6 @@ function evRenderAllianceColumn(al, now) {
 function evRenderPersonalColumn(now) {
     const er = eventsState.personal.eternity;
     const gTz = eventsState.globalTz || 'UTC';
-    const erTz = er.tz || gTz;
     let totalLitSlots = 0;
     let nextErDate = null;
 
@@ -1527,7 +1576,7 @@ function evRenderPersonalColumn(now) {
         const lit = slot.lit || [];
         if (lit.length > 0) {
             totalLitSlots++;
-            const dt = evParseErSlotDate(er.date, slot.time, erTz);
+            const dt = evParseErSlotUtc(er.date, slot.time);
             if (dt && (!nextErDate || dt < nextErDate)) nextErDate = dt;
         }
     });
@@ -1548,10 +1597,11 @@ function evRenderPersonalColumn(now) {
             ${er.slots.map((slot, idx) => {
                 const slotLit = slot.lit || [];
                 const hasLit = slotLit.length > 0;
-                const slotDate = evParseErSlotDate(er.date, slot.time, erTz);
+                const dispTime = evConvertSlotTimeFromUtc(slot.time, gTz);
+                const slotDate = evParseErSlotUtc(er.date, slot.time);
                 const hktSlot = slotDate ? evFormatPartsInTz(slotDate, 'HKT') : null;
-                const slotHh = Number(String(slot.time || '').split(':')[0]);
-                const isNextMorningHkt = (erTz === 'HKT' && !isNaN(slotHh) && slotHh < 8);
+                const slotHh = Number(String(dispTime || '').split(':')[0]);
+                const isNextMorningHkt = (gTz === 'HKT' && !isNaN(slotHh) && slotHh < 8);
 
                 return `
                     <div class="ev-er-slot-row ${hasLit ? 'has-lit' : ''}"
@@ -1559,14 +1609,14 @@ function evRenderPersonalColumn(now) {
                         ondragleave="evOnDragLeave(this.querySelector('.ev-avatar-zone'))"
                         ondrop="evOnDrop(event, 'er', '${idx}', this.querySelector('.ev-avatar-zone'))">
                         <div class="ev-er-slot-left">
-                            <input type="text" inputmode="numeric" class="ev-time-input compact" value="${slot.time || ''}"
-                                placeholder="HHMM" maxlength="5" title="直打 4 碼時間（例：1900 ➔ 19:00）"
+                            <input type="text" inputmode="numeric" class="ev-time-input compact" value="${dispTime}"
+                                placeholder="HHMM" maxlength="5" title="直打 4 碼 ${gTz} 時間（底層存 UTC ${slot.time}）"
                                 onfocus="evMarkEditingActive(); this.select()"
                                 onkeydown="evHandleManualKeydown(event, this)"
                                 onblur="evCommitManualTime(this, 'er', 'eternity', ${idx})">
                             ${isNextMorningHkt
                                 ? `<span class="ev-er-nextday-tag">+1日清晨</span>`
-                                : (hktSlot && erTz === 'UTC' ? `<span class="ev-hkt-inline">🇭🇰 ${hktSlot.timeStr}</span>` : '')}
+                                : (hktSlot && gTz === 'UTC' ? `<span class="ev-hkt-inline">🇭🇰 ${hktSlot.timeStr}</span>` : '')}
                         </div>
                         ${evRenderAvatarButtons('er', idx, slotLit)}
                     </div>
@@ -1600,7 +1650,7 @@ function evRenderPersonalColumn(now) {
                     <input type="text" inputmode="numeric" class="ev-date-input"
                         value="${evFormatShortDateDisplay(er.date)}"
                         placeholder="MMDD" maxlength="10"
-                        title="目前時區：${gTz} · 完整日期 ${er.date || ''} · 直打 4 碼月日"
+                        title="輪次日期（底層存 UTC ${er.date || ''}）· 直打 4 碼月日"
                         onfocus="evMarkEditingActive(); this.select()"
                         onkeydown="evHandleManualKeydown(event, this)"
                         onblur="evCommitManualDate(this, 'er', 'eternity')">
@@ -1652,9 +1702,9 @@ function evRenderUpcomingBar(now) {
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span class="ev-upcoming-hint">開打前 5 分鐘 & 準時 0 分鐘響鬧 · 整天 UTC 完結後自動跳下輪</span>
                     <button type="button" class="ev-global-tz-btn ${gTz === 'HKT' ? 'hkt' : 'utc'}"
-                        title="點擊一鍵將全頁所有活動切換為 UTC 或 HKT"
+                        title="僅切換介面顯示與輸入時區（底層永遠統一存 UTC）"
                         onclick="evToggleGlobalTz()">
-                        🌐 統一時區：${gTz}
+                        🌐 顯示／輸入：${gTz}
                     </button>
                 </div>
             </div>
