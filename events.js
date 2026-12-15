@@ -7,11 +7,11 @@ const EVENTS_DB_PATH = 'events_v1';
 
 const EV_ALLIANCES = ['777', 'ter'];
 
-// 活動時段設定（UTC）；Swordland 已為正式投票時段，其餘佔位可隨時替換
+// 活動時段設定（UTC）；Swordland 與 Eternity's Reach 均為正式時段
 const EV_PLACEHOLDER_SLOTS = {
     swordland: ['02:00', '12:00', '14:00', '19:00'],
     tac: ['02:00', '09:00', '14:00', '19:00', '21:00'],
-    eternity: ['01:00', '06:00', '12:00', '18:00', '22:00']
+    eternity: ['03:00', '05:00', '11:00', '14:00', '16:00', '18:00', '21:00']
 };
 
 const EV_ALLIANCE_META = {
@@ -384,7 +384,7 @@ function evMergeWithDefaults(raw) {
             }
         });
 
-        // 清理舊佔位 Swordland 時段，確保對應正式 4 個投票時段
+        // 確保對應正式 4 個 Swordland 投票時段
         const sw = def.alliances[al].swordland;
         const validSwTimes = EV_PLACEHOLDER_SLOTS.swordland.map(t => evConvertSlotTimeFromUtc(t, sw.tz || 'UTC'));
         if (!validSwTimes.includes(sw.time)) {
@@ -411,20 +411,28 @@ function evMergeWithDefaults(raw) {
 
     const srcEr = raw.personal?.eternity;
     if (srcEr) {
+        const erTz = srcEr.tz || 'UTC';
         def.personal.eternity.date = srcEr.date || def.personal.eternity.date;
-        def.personal.eternity.tz = srcEr.tz || 'UTC';
+        def.personal.eternity.tz = erTz;
         def.personal.eternity.expanded = !!srcEr.expanded;
+
+        const litByTime = {};
         if (Array.isArray(srcEr.slots)) {
-            def.personal.eternity.slots = def.personal.eternity.slots.map((sDef, idx) => {
-                const srcS = srcEr.slots[idx] || {};
-                return {
-                    ...sDef,
-                    ...srcS,
-                    idx,
-                    lit: Array.isArray(srcS.lit) ? [...srcS.lit] : []
-                };
+            srcEr.slots.forEach(s => {
+                if (s && s.time && Array.isArray(s.lit) && s.lit.length > 0) {
+                    litByTime[s.time] = [...s.lit];
+                }
             });
         }
+
+        def.personal.eternity.slots = EV_PLACEHOLDER_SLOTS.eternity.map((utcT, idx) => {
+            const dispT = evConvertSlotTimeFromUtc(utcT, erTz);
+            return {
+                idx,
+                time: dispT,
+                lit: litByTime[dispT] ? [...litByTime[dispT]] : []
+            };
+        });
     }
 
     if (typeof raw.updatedAt === 'number') def.updatedAt = raw.updatedAt;
@@ -862,8 +870,9 @@ function evBuildUpcomingDisplayItems(entries) {
     return grouped;
 }
 
-// --- 每秒背景倒數、前 5 分 / 0 分合併響鬧、打完逐層自動熄燈與跳日 ---
+// --- 每秒背景倒數、前 5 分 / 0 分合併響鬧、完場自動熄燈與固定週期跳日（無參與亦會自動跳日，不彈改日視窗） ---
 function tickEventAlarms() {
+    if (!isEvInitDone) initEventsAlarm();
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) return;
 
     const now = typeof getAccurateNow === 'function' ? getAccurateNow() : new Date();
@@ -873,7 +882,7 @@ function tickEventAlarms() {
     const entries = evCollectActiveEntries();
     const displayItems = evBuildUpcomingDisplayItems(entries);
 
-    // 1. 更新頂部倒數與合併發送通知（Cesares 同時間只彈 1 次）
+    // 1. 更新頂部倒數與發送通知（包含個人活動 Eternity's Reach；不附帶改日子彈窗）
     displayItems.forEach(item => {
         const startMs = item.startDate.getTime();
         const diff = startMs - nowMs;
@@ -886,16 +895,6 @@ function tickEventAlarms() {
         const whoNames = item.lit.map(id => evGetAccountLabel(id)).join('、');
         const hktInfo = evFormatPartsInTz(item.startDate, 'HKT');
         const timeHint = hktInfo ? `香港 ${hktInfo.shortDate} ${hktInfo.timeStr}` : '';
-        const eventMetaPayload = {
-            scope: item.scope,
-            key: item.key,
-            lvIdx: item.lvIdx ?? null,
-            lvIdxs: item.lvIdxs ?? null,
-            slotIdx: item.slotIdx ?? null,
-            title: item.title,
-            groupLabel: item.groupLabel,
-            icon: item.icon
-        };
 
         if (diff > 0 && diff <= 5 * 60 * 1000) {
             const preKey = `ev_${item.displayId}_pre5_${startMs}`;
@@ -907,7 +906,6 @@ function tickEventAlarms() {
                         accId: item.lit[0],
                         category: 'event_alarm',
                         icon: item.icon,
-                        eventMeta: eventMetaPayload,
                         title: `⚔️ 5分鐘後開打｜${item.groupLabel}`,
                         message: `【${item.groupLabel} · ${whoNames}】5 分鐘後 ${item.title}（${timeHint}）`,
                         timestamp: nowMs,
@@ -927,7 +925,6 @@ function tickEventAlarms() {
                         accId: item.lit[0],
                         category: 'event_alarm',
                         icon: item.icon,
-                        eventMeta: eventMetaPayload,
                         title: `🔥 活動開始｜${item.groupLabel}`,
                         message: `【${item.groupLabel} · ${whoNames}】${item.title} 開始了！（${timeHint}）`,
                         timestamp: nowMs,
@@ -938,69 +935,140 @@ function tickEventAlarms() {
         }
     });
 
-    // 2. 活動完場後逐項自動熄燈／跳去下一輪日期
-    entries.forEach(ent => {
-        const startMs = ent.startDate.getTime();
-        const endMs = startMs + ent.durationMin * 60 * 1000;
+    // 2. 固定週期活動：不論有無亮燈參與，只要時間過了都自動跳去下一輪日期（有亮燈則順便熄燈）
+    EV_ALLIANCES.forEach(al => {
+        const block = eventsState.alliances[al];
 
-        if (nowMs >= endMs) {
-            if (ent.scope === '777' || ent.scope === 'ter') {
-                const block = eventsState.alliances[ent.scope];
-                if (ent.key === 'bt') {
-                    const nextParts = evAddDaysToUtcAndFormat(ent.startDate, 2, block.bt.tz);
-                    if (nextParts) {
-                        block.bt.date = nextParts.dateStr;
-                        block.bt.time = nextParts.timeStr;
-                    }
+        // Bear Hunt：每 2 天一次（維持亮燈狀態）
+        const btStart = evParseDateTime(block.bt.date, block.bt.time, block.bt.tz);
+        if (btStart && nowMs >= btStart.getTime() + EV_ALLIANCE_META.bt.durationMin * 60 * 1000) {
+            let curDt = btStart;
+            let guard = 0;
+            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.bt.durationMin * 60 * 1000) <= nowMs && guard < 60) {
+                const nextParts = evAddDaysToUtcAndFormat(curDt, 2, block.bt.tz);
+                if (!nextParts) break;
+                block.bt.date = nextParts.dateStr;
+                block.bt.time = nextParts.timeStr;
+                curDt = evParseDateTime(block.bt.date, block.bt.time, block.bt.tz);
+                guard++;
+                changed = true;
+            }
+        }
+
+        // Swordland Showdown：每 14 天一次（完場自動熄燈並跳 +14 天）
+        const swStart = evParseDateTime(block.swordland.date, block.swordland.time, block.swordland.tz);
+        if (swStart && nowMs >= swStart.getTime() + EV_ALLIANCE_META.swordland.durationMin * 60 * 1000) {
+            let curDt = swStart;
+            let guard = 0;
+            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.swordland.durationMin * 60 * 1000) <= nowMs && guard < 30) {
+                const nextParts = evAddDaysToUtcAndFormat(curDt, 14, block.swordland.tz);
+                if (!nextParts) break;
+                block.swordland.date = nextParts.dateStr;
+                curDt = evParseDateTime(block.swordland.date, block.swordland.time, block.swordland.tz);
+                guard++;
+                changed = true;
+            }
+            if ((block.swordland.lit || []).length > 0) {
+                block.swordland.lit = [];
+                changed = true;
+            }
+        }
+
+        // Tri-Alliance Clash：每 28 天一次（完場自動熄燈並跳 +28 天）
+        const tacStart = evParseDateTime(block.tac.date, block.tac.time, block.tac.tz);
+        if (tacStart && nowMs >= tacStart.getTime() + EV_ALLIANCE_META.tac.durationMin * 60 * 1000) {
+            let curDt = tacStart;
+            let guard = 0;
+            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.tac.durationMin * 60 * 1000) <= nowMs && guard < 20) {
+                const nextParts = evAddDaysToUtcAndFormat(curDt, 28, block.tac.tz);
+                if (!nextParts) break;
+                block.tac.date = nextParts.dateStr;
+                curDt = evParseDateTime(block.tac.date, block.tac.time, block.tac.tz);
+                guard++;
+                changed = true;
+            }
+            if ((block.tac.lit || []).length > 0) {
+                block.tac.lit = [];
+                changed = true;
+            }
+        }
+
+        // Viking Vengeance：雙週週二(+2天)與週四(+12天)循環（完場自動熄燈並跳下一場）
+        const vkStart = evParseDateTime(block.viking.date, block.viking.time, block.viking.tz);
+        if (vkStart && nowMs >= vkStart.getTime() + EV_ALLIANCE_META.viking.durationMin * 60 * 1000) {
+            let curDt = vkStart;
+            let guard = 0;
+            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.viking.durationMin * 60 * 1000) <= nowMs && guard < 30) {
+                const utcInfo = evFormatPartsInTz(curDt, 'UTC');
+                const addDays = (utcInfo && utcInfo.utcDay === 2) ? 2 : 12;
+                const nextParts = evAddDaysToUtcAndFormat(curDt, addDays, block.viking.tz);
+                if (!nextParts) break;
+                block.viking.date = nextParts.dateStr;
+                curDt = evParseDateTime(block.viking.date, block.viking.time, block.viking.tz);
+                guard++;
+                changed = true;
+            }
+            if ((block.viking.lit || []).length > 0) {
+                block.viking.lit = [];
+                changed = true;
+            }
+        }
+
+        // Cesares Fury：完場逐層取消勾選，全部結束後熄燈
+        const ces = block.cesares;
+        if ((ces.lit || []).length > 0) {
+            ces.levels.forEach(lvObj => {
+                if (!lvObj.checked) return;
+                const lvStart = evParseDateTime(lvObj.date, lvObj.time, lvObj.tz);
+                if (lvStart && nowMs >= lvStart.getTime() + EV_ALLIANCE_META.cesares.durationMin * 60 * 1000) {
+                    lvObj.checked = false;
                     changed = true;
-                } else if (ent.key === 'swordland') {
-                    const nextParts = evAddDaysToUtcAndFormat(ent.startDate, 14, block.swordland.tz);
-                    if (nextParts) block.swordland.date = nextParts.dateStr;
-                    block.swordland.lit = [];
-                    changed = true;
-                } else if (ent.key === 'tac') {
-                    const nextParts = evAddDaysToUtcAndFormat(ent.startDate, 28, block.tac.tz);
-                    if (nextParts) block.tac.date = nextParts.dateStr;
-                    block.tac.lit = [];
-                    changed = true;
-                } else if (ent.key === 'viking') {
-                    const utcInfo = evFormatPartsInTz(ent.startDate, 'UTC');
-                    let addDays = 2;
-                    if (utcInfo && utcInfo.utcDay === 2) addDays = 2;
-                    else if (utcInfo && utcInfo.utcDay === 4) addDays = 12;
-                    else addDays = 12;
-                    const nextParts = evAddDaysToUtcAndFormat(ent.startDate, addDays, block.viking.tz);
-                    if (nextParts) block.viking.date = nextParts.dateStr;
-                    block.viking.lit = [];
-                    changed = true;
-                } else if (ent.key === 'cesares') {
-                    const ces = block.cesares;
-                    const lvObj = ces.levels[ent.lvIdx];
-                    if (lvObj) {
-                        lvObj.checked = false;
-                        changed = true;
-                    }
-                    if (!ces.levels.some(l => l.checked)) {
-                        ces.lit = [];
-                        ces.expanded = false;
-                    }
                 }
-            } else if (ent.scope === 'er') {
-                const er = eventsState.personal.eternity;
-                const slot = er.slots[ent.slotIdx];
-                if (slot) {
-                    slot.lit = [];
-                    changed = true;
-                }
-                const anyStillLit = er.slots.some(s => (s.lit || []).length > 0);
-                if (!anyStillLit) {
-                    const nextParts = evAddDaysToUtcAndFormat(ent.startDate, 14, er.tz);
-                    if (nextParts) er.date = nextParts.dateStr;
-                    er.expanded = false;
-                }
+            });
+            if (!ces.levels.some(l => l.checked)) {
+                ces.lit = [];
+                ces.expanded = false;
+                changed = true;
             }
         }
     });
+
+    // 3. 個人活動 Eternity's Reach：每 14 天一次
+    const er = eventsState.personal.eternity;
+    let hadLitSlotFinished = false;
+    let latestSlotEndMs = 0;
+
+    er.slots.forEach(slot => {
+        const sStart = evParseDateTime(er.date, slot.time, er.tz);
+        if (!sStart) return;
+        const sEndMs = sStart.getTime() + 60 * 60 * 1000;
+        if (sEndMs > latestSlotEndMs) latestSlotEndMs = sEndMs;
+
+        if ((slot.lit || []).length > 0 && nowMs >= sEndMs) {
+            slot.lit = [];
+            hadLitSlotFinished = true;
+            changed = true;
+        }
+    });
+
+    const anyErStillLit = er.slots.some(s => (s.lit || []).length > 0);
+    if (!anyErStillLit && latestSlotEndMs > 0 && (hadLitSlotFinished || nowMs >= latestSlotEndMs)) {
+        const refStart = evParseDateTime(er.date, er.slots[er.slots.length - 1]?.time || '21:00', er.tz);
+        if (refStart) {
+            let curDt = refStart;
+            let guard = 0;
+            while (curDt && (hadLitSlotFinished || (curDt.getTime() + 60 * 60 * 1000) <= nowMs) && guard < 30) {
+                const nextParts = evAddDaysToUtcAndFormat(curDt, 14, er.tz);
+                if (!nextParts) break;
+                er.date = nextParts.dateStr;
+                curDt = evParseDateTime(er.date, er.slots[er.slots.length - 1]?.time || '21:00', er.tz);
+                hadLitSlotFinished = false;
+                guard++;
+                changed = true;
+            }
+            er.expanded = false;
+        }
+    }
 
     if (changed) {
         evSaveState();
@@ -1337,7 +1405,7 @@ function evRenderPersonalColumn(now) {
             </div>
             <div class="ev-card ${totalLitSlots > 0 ? 'has-lit' : ''} ${erDueClass}">
                 <div class="ev-card-top">
-                    <button type="button" class="ev-icon-btn" title="Eternity's Reach（點擊展開 / 收起 5 個時段）"
+                    <button type="button" class="ev-icon-btn" title="Eternity's Reach（點擊展開 / 收起 7 個時段）"
                         onclick="evToggleExpand('er', 'eternity')">
                         <img src="./assets/Eternity's Reach.png" alt="Eternity's Reach">
                         <span class="ev-icon-corner-badge ${totalLitSlots === 0 ? 'muted' : ''}">${totalLitSlots}</span>
@@ -1347,7 +1415,7 @@ function evRenderPersonalColumn(now) {
                         <div class="ev-meta-line">${erMetaText}</div>
                     </div>
                     <button type="button" class="ev-expand-btn" onclick="evToggleExpand('er', 'eternity')">
-                        ${er.expanded ? '收起 ▲' : '5 個時段 ▼'}
+                        ${er.expanded ? '收起 ▲' : '7 個時段 ▼'}
                     </button>
                 </div>
                 <div class="ev-datetime-line">
