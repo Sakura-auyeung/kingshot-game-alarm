@@ -1104,3 +1104,6 @@ select:disabled {
     color: var(--cocoa);
     text-shadow: none;
 }
+#jobConflictModal {
+    z-index: 10050;
+}
