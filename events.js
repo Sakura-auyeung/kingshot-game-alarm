@@ -1,5 +1,5 @@
 // ==========================================
-// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、統一 UTC/HKT 總掣、整天 UTC 完結才跳日、舊年份自動修復
+// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、統一 UTC/HKT 總掣、整天 UTC 完結才跳日、純桌面通知無頁內彈窗
 // ==========================================
 
 const EVENTS_STORAGE_KEY = 'kingshot_events_alarm_v1';
@@ -94,6 +94,9 @@ let evBlurRenderTimer = null;
 let evManualEditGraceUntil = 0;
 
 function evInjectStylesIfNeeded() {
+    const oldBanner = document.getElementById('evInPageBannerWrap');
+    if (oldBanner) oldBanner.remove();
+
     if (document.getElementById('ev-enhanced-styles')) return;
     const style = document.createElement('style');
     style.id = 'ev-enhanced-styles';
@@ -135,116 +138,8 @@ function evInjectStylesIfNeeded() {
             border-radius: 6px;
             white-space: nowrap;
         }
-        #evInPageBannerWrap {
-            position: fixed;
-            top: 14px;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 99999;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            width: min(92vw, 480px);
-            pointer-events: none;
-        }
-        .ev-inpage-banner {
-            pointer-events: auto;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 12px 14px;
-            border-radius: 14px;
-            background: linear-gradient(135deg, #FFF7EC 0%, #FFE6D5 100%);
-            border: 2px solid #E57A44;
-            box-shadow: 0 10px 26px rgba(92, 52, 24, 0.25);
-            color: #4A2E1B;
-            animation: evBannerPop 0.22s ease-out;
-        }
-        @keyframes evBannerPop {
-            from { opacity: 0; transform: translateY(-12px) scale(0.97); }
-            to { opacity: 1; transform: translateY(0) scale(1); }
-        }
-        .ev-inpage-banner-icon {
-            width: 38px;
-            height: 38px;
-            object-fit: contain;
-            flex-shrink: 0;
-        }
-        .ev-inpage-banner-body {
-            flex: 1;
-            min-width: 0;
-        }
-        .ev-inpage-banner-title {
-            font-size: 13.5px;
-            font-weight: 900;
-            color: #B43C00;
-            margin-bottom: 2px;
-        }
-        .ev-inpage-banner-msg {
-            font-size: 12.5px;
-            font-weight: 700;
-            color: #4A2E1B;
-            line-height: 1.35;
-        }
-        .ev-inpage-banner-close {
-            flex-shrink: 0;
-            padding: 6px 12px;
-            border-radius: 10px;
-            border: none;
-            background: #D95D24;
-            color: #FFF;
-            font-size: 12px;
-            font-weight: 800;
-            cursor: pointer;
-        }
-        .ev-inpage-banner-close:hover {
-            background: #B84714;
-        }
     `;
     document.head.appendChild(style);
-}
-
-function evShowInPageEventBanner(payload) {
-    if (!payload) return;
-    evInjectStylesIfNeeded();
-    let wrap = document.getElementById('evInPageBannerWrap');
-    if (!wrap) {
-        wrap = document.createElement('div');
-        wrap.id = 'evInPageBannerWrap';
-        document.body.appendChild(wrap);
-    }
-    const bannerId = `ev_banner_${String(payload.id || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    if (document.getElementById(bannerId)) return;
-
-    const fallbackIcon = './assets/chara_face_1-1.png';
-    const iconSrc = payload.icon || fallbackIcon;
-    const esc = (s) => String(s || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-
-    const card = document.createElement('div');
-    card.className = 'ev-inpage-banner';
-    card.id = bannerId;
-    card.innerHTML = `
-        <img class="ev-inpage-banner-icon" src="${esc(iconSrc)}" alt="" onerror="this.src='${fallbackIcon}'">
-        <div class="ev-inpage-banner-body">
-            <div class="ev-inpage-banner-title">${esc(payload.title || '⚔️ 活動鬧鐘提醒')}</div>
-            <div class="ev-inpage-banner-msg">${esc(payload.message || '')}</div>
-        </div>
-        <button type="button" class="ev-inpage-banner-close" onclick="evDismissInPageBanner('${bannerId}')">知道了</button>
-    `;
-    wrap.appendChild(card);
-}
-
-function evDismissInPageBanner(bannerId) {
-    const el = document.getElementById(bannerId);
-    if (el) el.remove();
-    if (typeof stopRinging === 'function' && (typeof hasActiveRingingReason !== 'function' || !hasActiveRingingReason())) {
-        stopRinging();
-    }
 }
 
 function evMarkEditingActive(ms = 10000) {
@@ -1127,7 +1022,7 @@ function evBuildUpcomingDisplayItems(entries) {
     return grouped;
 }
 
-// --- 每秒背景倒數、前 5 分 / 0 分合併響鬧、單場完場熄燈、整天 UTC 完結才跳日 ---
+// --- 每秒背景倒數、前 5 分 / 0 分響鬧（僅聲音＋Windows 桌面通知）、整天 UTC 完結才跳日 ---
 function tickEventAlarms() {
     if (!isEvInitDone) initEventsAlarm();
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) return;
@@ -1139,7 +1034,7 @@ function tickEventAlarms() {
     const entries = evCollectActiveEntries(now);
     const displayItems = evBuildUpcomingDisplayItems(entries);
 
-    // 1. 更新頂部倒數與發送通知（桌面通知＋頁面頂部橫幅雙重保險，不彈改日子彈窗）
+    // 1. 更新頂部倒數與發送桌面通知（不彈任何頁內 POP UP）
     displayItems.forEach(item => {
         const startMs = item.startDate.getTime();
         const diff = startMs - nowMs;
@@ -1167,7 +1062,6 @@ function tickEventAlarms() {
                     timestamp: nowMs,
                     unread: false
                 };
-                evShowInPageEventBanner(alertPayload);
                 if (typeof pushNotificationEvent === 'function') {
                     pushNotificationEvent(alertPayload, true);
                 }
@@ -1188,7 +1082,6 @@ function tickEventAlarms() {
                     timestamp: nowMs,
                     unread: false
                 };
-                evShowInPageEventBanner(alertPayload);
                 if (typeof pushNotificationEvent === 'function') {
                     pushNotificationEvent(alertPayload, true);
                 }
