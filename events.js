@@ -1,5 +1,5 @@
 // ==========================================
-// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、統一 UTC/HKT 總掣、整天 UTC 完結才跳日、頁內雙重提醒橫幅
+// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、統一 UTC/HKT 總掣、整天 UTC 完結才跳日、舊年份自動修復
 // ==========================================
 
 const EVENTS_STORAGE_KEY = 'kingshot_events_alarm_v1';
@@ -262,6 +262,26 @@ function evFormatShortDateDisplay(dateStr) {
     return m ? m[1] : String(dateStr);
 }
 
+// 若舊資料年份落後於今年（例如 2025-12-15 畫面只顯示 12-15），自動升級為今年，避免誤判過期 1 年
+function evRepairStaleYear(dateStr) {
+    if (!dateStr) return dateStr;
+    const m = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return dateStr;
+    const now = typeof getAccurateNow === 'function' ? getAccurateNow() : new Date();
+    const curY = now.getFullYear();
+    const curM = now.getMonth() + 1;
+    let y = Number(m[1]);
+    const mo = Number(m[2]);
+    const da = Number(m[3]);
+    if (y < curY) {
+        y = (curM >= 11 && mo <= 2) ? curY + 1 : curY;
+        const maxDay = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+        const safeD = Math.min(da, maxDay);
+        return `${y}-${String(mo).padStart(2, '0')}-${String(safeD).padStart(2, '0')}`;
+    }
+    return dateStr;
+}
+
 function evNormalizeManualDateInput(rawVal) {
     const hw = evToHalfWidth(rawVal).trim();
     if (!hw) return '';
@@ -371,18 +391,13 @@ function evScheduleSafeRender() {
 }
 
 function evCommitManualDate(inputEl, scope, key, lvIdx = null, syncAllLevels = false) {
-    evMarkEditingActive(6000);
+    evMarkEditingActive(8000);
     let oldVal = '';
     if (scope === 'er') oldVal = eventsState.personal.eternity.date || '';
     else if (key === 'cesares' && lvIdx !== null) oldVal = eventsState.alliances[scope].cesares.levels[lvIdx]?.date || '';
     else oldVal = eventsState.alliances[scope]?.[key]?.date || '';
 
     const shortOld = evFormatShortDateDisplay(oldVal);
-    if (evToHalfWidth(inputEl.value).trim() === shortOld && oldVal) {
-        inputEl.value = shortOld;
-        return;
-    }
-
     const normalized = evNormalizeManualDateInput(inputEl.value);
     if (normalized === null || normalized === '') {
         inputEl.value = shortOld;
@@ -398,7 +413,7 @@ function evCommitManualDate(inputEl, scope, key, lvIdx = null, syncAllLevels = f
 }
 
 function evCommitManualTime(inputEl, scope, key, lvIdx = null, syncAllLevels = false) {
-    evMarkEditingActive(6000);
+    evMarkEditingActive(8000);
     let oldVal = '';
     if (scope === 'er' && lvIdx !== null) oldVal = eventsState.personal.eternity.slots[lvIdx]?.time || '';
     else if (key === 'cesares' && lvIdx !== null) oldVal = eventsState.alliances[scope].cesares.levels[lvIdx]?.time || '';
@@ -585,6 +600,7 @@ function evAreCesaresLevelsUniform(ces) {
 // 將單一項目由 fromTz 統一轉至 toTz
 function evConvertItemToTz(obj, key, fromTz, toTz) {
     if (!obj) return;
+    if (obj.date) obj.date = evRepairStaleYear(obj.date);
     const srcTz = fromTz || obj.tz || 'UTC';
     if (srcTz === toTz) {
         obj.tz = toTz;
@@ -623,6 +639,7 @@ function evMergeWithDefaults(raw) {
                 def.alliances[al][key] = {
                     ...def.alliances[al][key],
                     ...srcAl[key],
+                    date: evRepairStaleYear(srcAl[key].date || def.alliances[al][key].date),
                     lit: Array.isArray(srcAl[key].lit) ? [...srcAl[key].lit] : []
                 };
                 evConvertItemToTz(def.alliances[al][key], key, itemTz, gTz);
@@ -645,7 +662,13 @@ function evMergeWithDefaults(raw) {
                 cesDef.levels = cesDef.levels.map((lvDef, idx) => {
                     const srcLv = srcAl.cesares.levels[idx] || {};
                     const lvTz = srcLv.tz || gTz;
-                    const merged = { ...lvDef, ...srcLv, lv: idx + 1, checked: !!srcLv.checked };
+                    const merged = {
+                        ...lvDef,
+                        ...srcLv,
+                        date: evRepairStaleYear(srcLv.date || lvDef.date),
+                        lv: idx + 1,
+                        checked: !!srcLv.checked
+                    };
                     evConvertItemToTz(merged, 'cesares', lvTz, gTz);
                     return merged;
                 });
@@ -661,7 +684,7 @@ function evMergeWithDefaults(raw) {
     const srcEr = raw.personal?.eternity;
     if (srcEr) {
         const oldErTz = srcEr.tz || gTz;
-        def.personal.eternity.date = srcEr.date || def.personal.eternity.date;
+        def.personal.eternity.date = evRepairStaleYear(srcEr.date || def.personal.eternity.date);
         def.personal.eternity.tz = gTz;
         def.personal.eternity.expanded = !!srcEr.expanded;
 
@@ -736,12 +759,18 @@ function initEventsAlarm() {
 // --- 互動操作：人頭點亮 / 拖拉互斥 ---
 function evToggleAvatar(scope, subKey, accId) {
     if (typeof ensureAudioContextUnlocked === 'function') ensureAudioContextUnlocked();
+    evMarkEditingActive(4000);
 
     if (scope === '777' || scope === 'ter') {
         const otherScope = scope === '777' ? 'ter' : '777';
         const targetObj = eventsState.alliances[scope][subKey];
         const otherObj = eventsState.alliances[otherScope][subKey];
         if (!targetObj) return;
+
+        if (targetObj.date) targetObj.date = evRepairStaleYear(targetObj.date);
+        if (subKey === 'cesares' && Array.isArray(targetObj.levels)) {
+            targetObj.levels.forEach(l => { if (l.date) l.date = evRepairStaleYear(l.date); });
+        }
 
         const wasEmpty = targetObj.lit.length === 0;
         const idx = targetObj.lit.indexOf(accId);
@@ -768,6 +797,7 @@ function evToggleAvatar(scope, subKey, accId) {
     } else if (scope === 'er') {
         const slotIdx = Number(subKey);
         const er = eventsState.personal.eternity;
+        if (er.date) er.date = evRepairStaleYear(er.date);
         const slot = er.slots[slotIdx];
         if (!slot) return;
 
@@ -810,12 +840,15 @@ function evOnDrop(event, targetScope, targetSubKey, zoneEl) {
 
     const { scope, subKey, accId } = evDragPayload;
     evDragPayload = null;
+    evMarkEditingActive(4000);
 
     if ((targetScope === '777' || targetScope === 'ter') && (scope === '777' || scope === 'ter')) {
         if (subKey !== String(targetSubKey)) return;
         const srcObj = eventsState.alliances[scope][subKey];
         const dstObj = eventsState.alliances[targetScope][targetSubKey];
         if (!dstObj) return;
+
+        if (dstObj.date) dstObj.date = evRepairStaleYear(dstObj.date);
 
         if (scope === targetScope) {
             if (!dstObj.lit.includes(accId)) evToggleAvatar(targetScope, targetSubKey, accId);
@@ -843,6 +876,7 @@ function evOnDrop(event, targetScope, targetSubKey, zoneEl) {
 
     if (targetScope === 'er' && scope === 'er') {
         const er = eventsState.personal.eternity;
+        if (er.date) er.date = evRepairStaleYear(er.date);
         const dstSlot = er.slots[Number(targetSubKey)];
         if (!dstSlot) return;
         er.slots.forEach(s => { s.lit = s.lit.filter(id => id !== accId); });
@@ -854,7 +888,7 @@ function evOnDrop(event, targetScope, targetSubKey, zoneEl) {
 
 // --- 輸入、Cesares 統一/分開切換、全局時區總掣與摺疊操作 ---
 function evUpdateField(scope, key, field, val, lvIdx = null, deferRender = false) {
-    evMarkEditingActive(6000);
+    evMarkEditingActive(8000);
     if (scope === 'er') {
         const er = eventsState.personal.eternity;
         if (field === 'date') er.date = val;
@@ -880,7 +914,7 @@ function evUpdateField(scope, key, field, val, lvIdx = null, deferRender = false
 }
 
 function evUpdateCesaresUnified(al, field, val, deferRender = false) {
-    evMarkEditingActive(6000);
+    evMarkEditingActive(8000);
     const ces = eventsState.alliances[al]?.cesares;
     if (!ces) return;
     ces.levels.forEach(lvObj => {
@@ -937,6 +971,7 @@ function evToggleGlobalTz() {
     });
 
     const er = eventsState.personal.eternity;
+    if (er.date) er.date = evRepairStaleYear(er.date);
     er.tz = newTz;
     er.slots.forEach((slot, i) => {
         slot.time = evConvertSlotTimeFromUtc(EV_PLACEHOLDER_SLOTS.eternity[i], newTz);
@@ -974,7 +1009,6 @@ function evCollectActiveEntries(nowRef = null) {
             const startDate = evParseDateTime(obj.date, obj.time, obj.tz || gTz);
             if (!startDate) return;
             const meta = EV_ALLIANCE_META[key];
-            // 當日已完結、正等待 00:00 UTC 跳日的項目唔再顯示於頂部即將開打日程
             if (nowMs >= startDate.getTime() + meta.durationMin * 60 * 1000) return;
             entries.push({
                 id: `${al}_${key}`,
@@ -1162,7 +1196,7 @@ function tickEventAlarms() {
         }
     });
 
-    // 若使用者正在編輯輸入框或剛輸入完日期/時間（編輯緩衝期內），暫緩自動更新
+    // 若使用者正在編輯輸入框或剛輸入完日期/時間/點燈（編輯緩衝期內），暫緩自動更新
     if (evIsAnyInputFocused() || nowMs < evManualEditGraceUntil) {
         return;
     }
