@@ -3,6 +3,7 @@
 // ==========================================
 let lastNotifCloudJson = '';
 let activeQuickNotifPayload = null;
+let quickNotifOpenedAtMs = 0;
 let quickEventModalTz = 'UTC';
 const activeJobAlarmRings = new Map();
 const gentleNotifications = [];
@@ -455,7 +456,7 @@ function markAllNotifsRead() {
 
 function clearAllNotifs() {
     notifHistory = notifHistory.filter(n => n.unread);
-    saveNotifHistory(false);
+    saveNotifHistory(true);
     renderBellUI(true);
 }
 
@@ -648,7 +649,7 @@ function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, option
     return { started: true, resolvedCooldownEvent };
 }
 
-function confirmJobFromTodo(notifId, accId, jType, timeStr) {
+function confirmJobFromTodo(notifId, accId, jType, timeStr, exactDate = null) {
     if (!timeStr) {
         alert('請先選擇預約時段！');
         return;
@@ -667,7 +668,7 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
     if (typeof setJobTime === 'function') {
         const drop = document.getElementById('notifDropdown');
         if (drop) drop.classList.remove('open');
-        setJobTime(accId, jType, timeStr, true, markTodoComplete);
+        setJobTime(accId, jType, timeStr, true, markTodoComplete, exactDate);
     } else {
         markTodoComplete();
     }
@@ -675,13 +676,19 @@ function confirmJobFromTodo(notifId, accId, jType, timeStr) {
 
 // --- 點擊桌面通知或待辦項目後彈出快速處理視窗 ---
 function closeQuickNotifModal() {
+    if (window.event && window.event.target && window.event.target.id === 'quickNotifModal' && Date.now() - quickNotifOpenedAtMs < 350) {
+        return;
+    }
     if (activeQuickNotifPayload && (activeQuickNotifPayload.category === 'job_soldier' || activeQuickNotifPayload.category === 'job_tech')) {
         const accId = activeQuickNotifPayload.accId || inferAccIdFromMessage(activeQuickNotifPayload.message);
         const jType = activeQuickNotifPayload.category === 'job_soldier' ? 'soldier' : 'tech';
         resolveJobAlarmRing(accId, jType);
     }
     const modal = document.getElementById('quickNotifModal');
-    if (modal) modal.classList.remove('open');
+    if (modal) {
+        modal.classList.remove('open');
+        modal.onkeydown = null;
+    }
     activeQuickNotifPayload = null;
 }
 
@@ -816,6 +823,8 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
     const saveBtn = document.getElementById('quickNotifSaveBtn');
     if (!modal || !titleEl || !subEl || !bodyEl || !saveBtn) return;
 
+    modal.onkeydown = null;
+    quickNotifOpenedAtMs = Date.now();
     saveBtn.disabled = false;
     saveBtn.onclick = saveQuickNotifModal;
     activeQuickNotifPayload = eventObj;
@@ -924,6 +933,8 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
         const recSlotDate = resolveRecommendedSlotDate(accId, jType, eventObj);
         const liveRecTime = recSlotDate ? formatTimeHM(recSlotDate) : (eventObj.recommendedTime || '');
         const selectedTime = currentJobTime || liveRecTime || '';
+        eventObj._recSlotDate = recSlotDate || null;
+        eventObj._liveRecTime = liveRecTime || '';
 
         const optionsHtml = typeof generateJobOptions === 'function'
             ? generateJobOptions(selectedTime, '選擇時段', accId, jType)
@@ -943,13 +954,22 @@ function openQuickNotifModal(eventObj, customSubTitle = '') {
                 </div>
                 <div class="quick-event-row">
                     <select class="quick-event-select quick-job-select" id="quick_job_sel"
-                        onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickNotifModal();}else if(event.key==='Escape'){closeQuickNotifModal();}">
+                        onkeydown="if(event.key==='Enter'){event.preventDefault();event.stopPropagation();saveQuickNotifModal();}else if(event.key==='Escape'){event.stopPropagation();closeQuickNotifModal();}">
                         ${optionsHtml}
                     </select>
                 </div>
             </div>
         `;
         saveBtn.innerText = '✔ 確認預約';
+        modal.onkeydown = (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                saveQuickNotifModal();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                closeQuickNotifModal();
+            }
+        };
         modal.classList.add('open');
         setTimeout(() => {
             const sel = document.getElementById('quick_job_sel');
@@ -1169,8 +1189,11 @@ function saveQuickNotifModal() {
         const accId = payload.accId || inferAccIdFromMessage(payload.message);
         const sel = document.getElementById('quick_job_sel');
         const val = sel ? sel.value : '';
+        const exactDate = (val && payload._liveRecTime === val && payload._recSlotDate && !isNaN(payload._recSlotDate.getTime()))
+            ? new Date(payload._recSlotDate.getTime())
+            : null;
         closeQuickNotifModal();
-        confirmJobFromTodo(payload.id, accId, jType, val);
+        confirmJobFromTodo(payload.id, accId, jType, val, exactDate);
         return;
     }
 
