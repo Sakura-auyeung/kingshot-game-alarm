@@ -1,5 +1,5 @@
 // ==========================================
-// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、統一 UTC/HKT 總掣、維京嚴格 UTC 二/四跳日、頁內雙重提醒橫幅
+// EVENTS.JS：⚔️ 活動鬧鐘 3 大區、統一 UTC/HKT 總掣、整天 UTC 完結才跳日、頁內雙重提醒橫幅
 // ==========================================
 
 const EVENTS_STORAGE_KEY = 'kingshot_events_alarm_v1';
@@ -476,6 +476,23 @@ function evFormatPartsInTz(dateObj, tz = 'HKT') {
     };
 }
 
+// 計算該活動所屬 UTC 日期完全結束的時間戳（即翌日 00:00:00 UTC）
+function evGetUtcDayEndMsFromDateObj(dateObj) {
+    const utcInfo = evFormatPartsInTz(dateObj, 'UTC');
+    if (!utcInfo) return 0;
+    const [y, m, d] = utcInfo.dateStr.split('-').map(Number);
+    return Date.UTC(y, m - 1, d + 1, 0, 0, 0, 0);
+}
+
+function evGetUtcDayEndMsFromDateStr(dateStr) {
+    if (!dateStr) return 0;
+    const parts = String(dateStr).split('-').map(Number);
+    if (parts.length !== 3) return 0;
+    const [y, m, d] = parts;
+    if (!y || !m || !d) return 0;
+    return Date.UTC(y, m - 1, d + 1, 0, 0, 0, 0);
+}
+
 function evAddDaysToUtcAndFormat(dateObj, addDays, targetTz) {
     const utcInfo = evFormatPartsInTz(dateObj, 'UTC');
     if (!utcInfo) return null;
@@ -920,7 +937,6 @@ function evToggleGlobalTz() {
     });
 
     const er = eventsState.personal.eternity;
-    const oldErTz = er.tz || oldTz;
     er.tz = newTz;
     er.slots.forEach((slot, i) => {
         slot.time = evConvertSlotTimeFromUtc(EV_PLACEHOLDER_SLOTS.eternity[i], newTz);
@@ -940,11 +956,12 @@ function evToggleExpand(scope, key) {
     renderEventsView();
 }
 
-// --- 蒐集所有已啟用（有亮燈）活動項目供頂部條與背景響鬧使用 ---
-function evCollectActiveEntries() {
+// --- 蒐集所有已啟用且尚未結束的活動項目供頂部條與背景響鬧使用 ---
+function evCollectActiveEntries(nowRef = null) {
     const entries = [];
     const accOrder = typeof accounts !== 'undefined' ? accounts.map(a => a.id) : ['h', 'z', 'p'];
     const gTz = eventsState.globalTz || 'UTC';
+    const nowMs = (nowRef || (typeof getAccurateNow === 'function' ? getAccurateNow() : new Date())).getTime();
 
     EV_ALLIANCES.forEach(al => {
         const block = eventsState.alliances[al];
@@ -957,6 +974,8 @@ function evCollectActiveEntries() {
             const startDate = evParseDateTime(obj.date, obj.time, obj.tz || gTz);
             if (!startDate) return;
             const meta = EV_ALLIANCE_META[key];
+            // 當日已完結、正等待 00:00 UTC 跳日的項目唔再顯示於頂部即將開打日程
+            if (nowMs >= startDate.getTime() + meta.durationMin * 60 * 1000) return;
             entries.push({
                 id: `${al}_${key}`,
                 scope: al,
@@ -978,6 +997,7 @@ function evCollectActiveEntries() {
                 if (!lvObj.checked) return;
                 const startDate = evParseDateTime(lvObj.date, lvObj.time, lvObj.tz || gTz);
                 if (!startDate) return;
+                if (nowMs >= startDate.getTime() + EV_ALLIANCE_META.cesares.durationMin * 60 * 1000) return;
                 entries.push({
                     id: `${al}_cesares_lv${lvObj.lv}`,
                     scope: al,
@@ -1002,6 +1022,7 @@ function evCollectActiveEntries() {
         if (lit.length === 0) return;
         const startDate = evParseErSlotDate(er.date, slot.time, er.tz || gTz);
         if (!startDate) return;
+        if (nowMs >= startDate.getTime() + 60 * 60 * 1000) return;
         entries.push({
             id: `er_slot_${idx}`,
             scope: 'er',
@@ -1072,7 +1093,7 @@ function evBuildUpcomingDisplayItems(entries) {
     return grouped;
 }
 
-// --- 每秒背景倒數、前 5 分 / 0 分合併響鬧（桌面通知 + 頁內橫幅）、完場自動熄燈與固定週期跳日 ---
+// --- 每秒背景倒數、前 5 分 / 0 分合併響鬧、單場完場熄燈、整天 UTC 完結才跳日 ---
 function tickEventAlarms() {
     if (!isEvInitDone) initEventsAlarm();
     if (typeof isCloudSyncProtected === 'function' && isCloudSyncProtected()) return;
@@ -1081,7 +1102,7 @@ function tickEventAlarms() {
     const nowMs = now.getTime();
     let changed = false;
 
-    const entries = evCollectActiveEntries();
+    const entries = evCollectActiveEntries(now);
     const displayItems = evBuildUpcomingDisplayItems(entries);
 
     // 1. 更新頂部倒數與發送通知（桌面通知＋頁面頂部橫幅雙重保險，不彈改日子彈窗）
@@ -1141,91 +1162,103 @@ function tickEventAlarms() {
         }
     });
 
-    // 若使用者正在編輯輸入框或剛輸入完日期/時間（編輯緩衝期內），暫緩自動跳日，避免輸入到一半被搶走日期
+    // 若使用者正在編輯輸入框或剛輸入完日期/時間（編輯緩衝期內），暫緩自動更新
     if (evIsAnyInputFocused() || nowMs < evManualEditGraceUntil) {
         return;
     }
 
     const gTz = eventsState.globalTz || 'UTC';
 
-    // 2. 固定週期活動：完場自動跳下一輪（維京嚴格鎖定 UTC 星期二/四）
+    // 2. 聯盟活動：單場完場先熄燈，整天 UTC 結束（00:00 UTC）先跳去下一輪日期
     EV_ALLIANCES.forEach(al => {
         const block = eventsState.alliances[al];
 
-        // Bear Hunt：每 2 天一次（維持亮燈狀態）
+        // Bear Hunt：維持亮燈狀態，整天 UTC 完結才跳 +2 天
         const btTz = block.bt.tz || gTz;
         const btStart = evParseDateTime(block.bt.date, block.bt.time, btTz);
-        if (btStart && nowMs >= btStart.getTime() + EV_ALLIANCE_META.bt.durationMin * 60 * 1000) {
-            let curDt = btStart;
-            let guard = 0;
-            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.bt.durationMin * 60 * 1000) <= nowMs && guard < 60) {
-                const nextParts = evAddDaysToUtcAndFormat(curDt, 2, btTz);
-                if (!nextParts) break;
-                block.bt.date = nextParts.dateStr;
-                block.bt.time = nextParts.timeStr;
-                curDt = evParseDateTime(block.bt.date, block.bt.time, btTz);
-                guard++;
-                changed = true;
+        if (btStart) {
+            const btUtcDayEndMs = evGetUtcDayEndMsFromDateObj(btStart);
+            if (btUtcDayEndMs > 0 && nowMs >= btUtcDayEndMs) {
+                let curDt = btStart;
+                let guard = 0;
+                while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 60) {
+                    const nextParts = evAddDaysToUtcAndFormat(curDt, 2, btTz);
+                    if (!nextParts) break;
+                    block.bt.date = nextParts.dateStr;
+                    block.bt.time = nextParts.timeStr;
+                    curDt = evParseDateTime(block.bt.date, block.bt.time, btTz);
+                    guard++;
+                    changed = true;
+                }
             }
         }
 
-        // Swordland Showdown：每 14 天一次（完場自動熄燈並跳 +14 天）
+        // Swordland Showdown：完場先熄燈，整天 UTC 完結才跳 +14 天
         const swTz = block.swordland.tz || gTz;
         const swStart = evParseDateTime(block.swordland.date, block.swordland.time, swTz);
-        if (swStart && nowMs >= swStart.getTime() + EV_ALLIANCE_META.swordland.durationMin * 60 * 1000) {
-            let curDt = swStart;
-            let guard = 0;
-            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.swordland.durationMin * 60 * 1000) <= nowMs && guard < 30) {
-                const nextParts = evAddDaysToUtcAndFormat(curDt, 14, swTz);
-                if (!nextParts) break;
-                block.swordland.date = nextParts.dateStr;
-                curDt = evParseDateTime(block.swordland.date, block.swordland.time, swTz);
-                guard++;
-                changed = true;
-            }
-            if ((block.swordland.lit || []).length > 0) {
+        if (swStart) {
+            if (nowMs >= swStart.getTime() + EV_ALLIANCE_META.swordland.durationMin * 60 * 1000 && (block.swordland.lit || []).length > 0) {
                 block.swordland.lit = [];
                 changed = true;
             }
+            const swUtcDayEndMs = evGetUtcDayEndMsFromDateObj(swStart);
+            if (swUtcDayEndMs > 0 && nowMs >= swUtcDayEndMs) {
+                let curDt = swStart;
+                let guard = 0;
+                while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 30) {
+                    const nextParts = evAddDaysToUtcAndFormat(curDt, 14, swTz);
+                    if (!nextParts) break;
+                    block.swordland.date = nextParts.dateStr;
+                    curDt = evParseDateTime(block.swordland.date, block.swordland.time, swTz);
+                    guard++;
+                    changed = true;
+                }
+            }
         }
 
-        // Tri-Alliance Clash：每 28 天一次（完場自動熄燈並跳 +28 天）
+        // Tri-Alliance Clash：完場先熄燈，整天 UTC 完結才跳 +28 天
         const tacTz = block.tac.tz || gTz;
         const tacStart = evParseDateTime(block.tac.date, block.tac.time, tacTz);
-        if (tacStart && nowMs >= tacStart.getTime() + EV_ALLIANCE_META.tac.durationMin * 60 * 1000) {
-            let curDt = tacStart;
-            let guard = 0;
-            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.tac.durationMin * 60 * 1000) <= nowMs && guard < 20) {
-                const nextParts = evAddDaysToUtcAndFormat(curDt, 28, tacTz);
-                if (!nextParts) break;
-                block.tac.date = nextParts.dateStr;
-                curDt = evParseDateTime(block.tac.date, block.tac.time, tacTz);
-                guard++;
-                changed = true;
-            }
-            if ((block.tac.lit || []).length > 0) {
+        if (tacStart) {
+            if (nowMs >= tacStart.getTime() + EV_ALLIANCE_META.tac.durationMin * 60 * 1000 && (block.tac.lit || []).length > 0) {
                 block.tac.lit = [];
                 changed = true;
             }
+            const tacUtcDayEndMs = evGetUtcDayEndMsFromDateObj(tacStart);
+            if (tacUtcDayEndMs > 0 && nowMs >= tacUtcDayEndMs) {
+                let curDt = tacStart;
+                let guard = 0;
+                while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 20) {
+                    const nextParts = evAddDaysToUtcAndFormat(curDt, 28, tacTz);
+                    if (!nextParts) break;
+                    block.tac.date = nextParts.dateStr;
+                    curDt = evParseDateTime(block.tac.date, block.tac.time, tacTz);
+                    guard++;
+                    changed = true;
+                }
+            }
         }
 
-        // Viking Vengeance：嚴格鎖定下一個 UTC 星期二或星期四（永遠不會跳去其他星期）
+        // Viking Vengeance：完場先熄燈，整天 UTC 完結才嚴格跳下一個 UTC 星期二/四
         const vkTz = block.viking.tz || gTz;
         const vkStart = evParseDateTime(block.viking.date, block.viking.time, vkTz);
-        if (vkStart && nowMs >= vkStart.getTime() + EV_ALLIANCE_META.viking.durationMin * 60 * 1000) {
-            let curDt = vkStart;
-            let guard = 0;
-            while (curDt && (curDt.getTime() + EV_ALLIANCE_META.viking.durationMin * 60 * 1000) <= nowMs && guard < 30) {
-                const nextParts = evGetNextVikingDateInTz(curDt, vkTz);
-                if (!nextParts) break;
-                block.viking.date = nextParts.dateStr;
-                curDt = evParseDateTime(block.viking.date, block.viking.time, vkTz);
-                guard++;
-                changed = true;
-            }
-            if ((block.viking.lit || []).length > 0) {
+        if (vkStart) {
+            if (nowMs >= vkStart.getTime() + EV_ALLIANCE_META.viking.durationMin * 60 * 1000 && (block.viking.lit || []).length > 0) {
                 block.viking.lit = [];
                 changed = true;
+            }
+            const vkUtcDayEndMs = evGetUtcDayEndMsFromDateObj(vkStart);
+            if (vkUtcDayEndMs > 0 && nowMs >= vkUtcDayEndMs) {
+                let curDt = vkStart;
+                let guard = 0;
+                while (curDt && evGetUtcDayEndMsFromDateObj(curDt) <= nowMs && guard < 30) {
+                    const nextParts = evGetNextVikingDateInTz(curDt, vkTz);
+                    if (!nextParts) break;
+                    block.viking.date = nextParts.dateStr;
+                    curDt = evParseDateTime(block.viking.date, block.viking.time, vkTz);
+                    guard++;
+                    changed = true;
+                }
             }
         }
 
@@ -1248,45 +1281,40 @@ function tickEventAlarms() {
         }
     });
 
-    // 3. 個人活動 Eternity's Reach：每 14 天一次
+    // 3. 個人活動 Eternity's Reach：單一時段完場只熄該時段燈，整天 UTC 完結（00:00 UTC）先跳 +14 天
     const er = eventsState.personal.eternity;
     const erTz = er.tz || gTz;
-    let hadLitSlotFinished = false;
-    let latestSlotEndMs = 0;
 
     er.slots.forEach(slot => {
+        if ((slot.lit || []).length === 0) return;
         const sStart = evParseErSlotDate(er.date, slot.time, erTz);
         if (!sStart) return;
         const sEndMs = sStart.getTime() + 60 * 60 * 1000;
-        if (sEndMs > latestSlotEndMs) latestSlotEndMs = sEndMs;
-
-        if ((slot.lit || []).length > 0 && nowMs >= sEndMs) {
+        if (nowMs >= sEndMs) {
             slot.lit = [];
-            hadLitSlotFinished = true;
             changed = true;
         }
     });
 
-    const anyErStillLit = er.slots.some(s => (s.lit || []).length > 0);
-    if (!anyErStillLit && latestSlotEndMs > 0 && (hadLitSlotFinished || nowMs >= latestSlotEndMs)) {
-        const lastSlotTime = er.slots[er.slots.length - 1]?.time || evConvertSlotTimeFromUtc('21:00', erTz);
-        const refStart = evParseErSlotDate(er.date, lastSlotTime, erTz);
-        if (refStart) {
-            let curDt = refStart;
-            let guard = 0;
-            while (curDt && (hadLitSlotFinished || (curDt.getTime() + 60 * 60 * 1000) <= nowMs) && guard < 30) {
-                const [y, m, d] = er.date.split('-').map(Number);
-                const nextBase = new Date(Date.UTC(y, m - 1, d + 14, 12, 0, 0));
-                const nextParts = evFormatPartsInTz(nextBase, 'UTC');
-                if (!nextParts) break;
-                er.date = nextParts.dateStr;
-                curDt = evParseErSlotDate(er.date, lastSlotTime, erTz);
-                hadLitSlotFinished = false;
-                guard++;
+    const erUtcDayEndMs = evGetUtcDayEndMsFromDateStr(er.date);
+    if (erUtcDayEndMs > 0 && nowMs >= erUtcDayEndMs) {
+        let guard = 0;
+        while (evGetUtcDayEndMsFromDateStr(er.date) <= nowMs && guard < 30) {
+            const [y, m, d] = er.date.split('-').map(Number);
+            const nextBase = new Date(Date.UTC(y, m - 1, d + 14, 12, 0, 0));
+            const nextParts = evFormatPartsInTz(nextBase, 'UTC');
+            if (!nextParts) break;
+            er.date = nextParts.dateStr;
+            guard++;
+            changed = true;
+        }
+        er.slots.forEach(s => {
+            if ((s.lit || []).length > 0) {
+                s.lit = [];
                 changed = true;
             }
-            er.expanded = false;
-        }
+        });
+        er.expanded = false;
     }
 
     if (changed) {
@@ -1327,11 +1355,13 @@ function evRenderAvatarButtons(scope, subKey, litList) {
     `;
 }
 
-function evRenderSimpleMetaText(startDate, litCount) {
+function evRenderSimpleMetaText(startDate, litCount, durationMin = 30, now = null) {
     if (litCount === 0) return `點亮右側頭像即啟用`;
     if (!startDate) return `請填齊日期與時間`;
     const hkt = evFormatPartsInTz(startDate, 'HKT');
-    return `🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr}`;
+    const nowMs = (now || (typeof getAccurateNow === 'function' ? getAccurateNow() : new Date())).getTime();
+    const isDoneToday = nowMs >= startDate.getTime() + durationMin * 60 * 1000;
+    return `🇭🇰 ${hkt.shortDate}(${hkt.weekday}) ${hkt.timeStr}${isDoneToday ? ' · 今日已完' : ''}`;
 }
 
 function evRenderAllianceColumn(al, now) {
@@ -1384,7 +1414,7 @@ function evRenderAllianceColumn(al, now) {
                     </button>
                     <div class="ev-title-col">
                         <div class="ev-card-title">${meta.title}</div>
-                        <div class="ev-meta-line">${evRenderSimpleMetaText(startDate, lit.length)}</div>
+                        <div class="ev-meta-line">${evRenderSimpleMetaText(startDate, lit.length, meta.durationMin, now)}</div>
                     </div>
                     ${evRenderAvatarButtons(al, key, lit)}
                 </div>
@@ -1656,7 +1686,7 @@ function evRenderPersonalColumn(now) {
 }
 
 function evRenderUpcomingBar(now) {
-    const entries = evCollectActiveEntries();
+    const entries = evCollectActiveEntries(now);
     const displayItems = evBuildUpcomingDisplayItems(entries);
     const nowMs = now.getTime();
     const visible = displayItems.slice(0, 6);
@@ -1693,7 +1723,7 @@ function evRenderUpcomingBar(now) {
             <div class="ev-upcoming-header">
                 <span>🔔 即將開打日程（已亮燈 ${displayItems.length} 項）</span>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <span class="ev-upcoming-hint">開打前 5 分鐘 & 準時 0 分鐘響鬧 · 完場自動跳下輪</span>
+                    <span class="ev-upcoming-hint">開打前 5 分鐘 & 準時 0 分鐘響鬧 · 整天 UTC 完結後自動跳下輪</span>
                     <button type="button" class="ev-global-tz-btn ${gTz === 'HKT' ? 'hkt' : 'utc'}"
                         title="點擊一鍵將全頁所有活動切換為 UTC 或 HKT"
                         onclick="evToggleGlobalTz()">
