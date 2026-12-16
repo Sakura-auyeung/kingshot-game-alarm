@@ -6,6 +6,7 @@ let activeQuickNotifPayload = null;
 let quickNotifOpenedAtMs = 0;
 const activeJobAlarmRings = new Map();
 const gentleNotifications = [];
+const localAlertedNotifIds = new Set();
 
 function isNonTodoCategory(category) {
     return category === 'event_alarm' ||
@@ -114,9 +115,10 @@ function formatDayDateTimeHighlightHtml(slotDate, fallbackHM = '') {
 
 async function ensureAudioContextUnlocked() {
     try {
-        if (!audioCtx) {
-            const AudioContext = window.AudioContext || window.webkitAudioContext;
-            if (AudioContext) audioCtx = new AudioContext();
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) return;
+        if (!audioCtx || audioCtx.state === 'closed') {
+            audioCtx = new AudioContext();
         }
         if (audioCtx && audioCtx.state === 'suspended') {
             await audioCtx.resume();
@@ -285,6 +287,7 @@ function testAlarm() {
         unread: true
     };
     pushNotificationEvent(evObj, false);
+    localAlertedNotifIds.add(evObj.id);
     startRinging();
     sendDesktopNotification('⏰ 遊戲鬧鐘測試提醒（點擊通知即彈手打視窗）', msg, evObj.id, '', evObj, false);
 }
@@ -298,7 +301,10 @@ function loadNotifHistory() {
         notifHistory = [];
     }
     notifHistory.forEach(n => {
-        if (n && n.id) triggeredEventKeys.add(n.id);
+        if (n && n.id) {
+            triggeredEventKeys.add(n.id);
+            localAlertedNotifIds.add(n.id);
+        }
     });
     renderBellUI(true);
 }
@@ -334,15 +340,39 @@ function initNotifCloudSync() {
         const json = JSON.stringify(arr);
         if (json === lastNotifCloudJson) return;
         lastNotifCloudJson = json;
-        notifHistory = arr;
-        notifHistory.forEach(n => {
-            if (n && n.id) triggeredEventKeys.add(n.id);
+
+        const nowMs = getAccurateNow().getTime();
+        const newlyArrivedFreshUnread = [];
+
+        arr.forEach(n => {
+            if (!n || !n.id) return;
+            triggeredEventKeys.add(n.id);
+            const ageMs = n.timestamp ? (nowMs - Number(n.timestamp)) : 0;
+            if (n.unread && !localAlertedNotifIds.has(n.id) && ageMs >= -60000 && ageMs < 5 * 60 * 1000) {
+                localAlertedNotifIds.add(n.id);
+                newlyArrivedFreshUnread.push(n);
+            } else {
+                localAlertedNotifIds.add(n.id);
+            }
         });
+
+        notifHistory = arr;
         try {
             localStorage.setItem(NOTIF_HISTORY_KEY, json);
         } catch (e) {}
         renderBellUI(false);
-        if (!hasActiveRingingReason()) {
+
+        // 若由另一分頁或雲端同步先帶入全新未讀通知，本機一樣要即刻響聲＋彈 Windows 通知
+        if (newlyArrivedFreshUnread.length > 0) {
+            startRinging();
+            newlyArrivedFreshUnread.forEach(rec => {
+                if (rec.category === 'job_soldier' || rec.category === 'job_tech') {
+                    const jType = rec.category === 'job_soldier' ? 'soldier' : 'tech';
+                    registerJobAlarmRing(rec.accId || inferAccIdFromMessage(rec.message), jType);
+                }
+                sendDesktopNotification('⏰ 遊戲鬧鐘提醒', rec.message, rec.id, rec.icon || '', rec, false);
+            });
+        } else if (!hasActiveRingingReason()) {
             stopRinging();
         }
     });
@@ -354,6 +384,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
     // 活動開打 / 過渡響 1 聲提示（wait_job、job_gentle_*、cooldown_gentle_*）：唔入待辦清單
     if (isNonTodoCategory(eventObj.category)) {
         if (shouldAlert) {
+            localAlertedNotifIds.add(eventObj.id);
             const isGentle = !!eventObj.gentle || eventObj.category !== 'event_alarm';
             if (isGentle) {
                 playSingleChime();
@@ -366,7 +397,16 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
         return;
     }
 
-    if (notifHistory.some(n => n.id === eventObj.id)) return;
+    const existing = notifHistory.find(n => n.id === eventObj.id);
+    if (existing) {
+        if (shouldAlert && existing.unread && !localAlertedNotifIds.has(existing.id)) {
+            localAlertedNotifIds.add(existing.id);
+            startRinging();
+            const titleText = eventObj.title || '⏰ 遊戲鬧鐘提醒';
+            sendDesktopNotification(titleText, existing.message, existing.id, existing.icon || '', existing, false);
+        }
+        return;
+    }
 
     const record = {
         id: eventObj.id,
@@ -381,6 +421,7 @@ function pushNotificationEvent(eventObj, shouldAlert = true) {
         unread: true
     };
 
+    localAlertedNotifIds.add(record.id);
     notifHistory.unshift(record);
     saveNotifHistory(false);
     renderBellUI(false);
@@ -577,6 +618,46 @@ function hasAnyIdleSlotInCategory(accId, category) {
     return list.some(it => !it.endTime || it.endTime.getTime() <= nowMs);
 }
 
+// 第 1 步（開新一輪士兵／科技）完成後，自動準備第 2 步「預約職位」視窗資料（保證每次穩定接續）
+function buildFollowUpJobModalEvent(accId, timerCat, existingResolvedEvent = null) {
+    if (timerCat !== 'soldiers' && timerCat !== 'tech') return null;
+    const jType = timerCat === 'soldiers' ? 'soldier' : 'tech';
+    const now = getAccurateNow();
+    const nowMs = now.getTime();
+
+    // 同一職位剛拿到仲喺 10 分鐘冷卻中（例如剛食 Buff 開練），遊戲內暫不能申請同職位
+    if (typeof isJobInCooldown === 'function' && isJobInCooldown(accId, jType, now)) {
+        return null;
+    }
+
+    // 若已經「✔ 已確認」未來下一段職位，唔洗重複彈第 2 步
+    const confKey = jType === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
+    const dateKey = jType === 'soldier' ? 'soldierJobDate' : 'techJobDate';
+    const curDate = store[accId]?.[dateKey];
+    if (store[accId]?.[confKey] && curDate && !isNaN(curDate.getTime()) && curDate.getTime() > nowMs) {
+        return null;
+    }
+
+    if (existingResolvedEvent) return existingResolvedEvent;
+
+    if (typeof clearCooldownPending === 'function') {
+        clearCooldownPending(accId, jType);
+    }
+    const lastConfKey = jType === 'soldier' ? 'soldierLastConfirmedJobMs' : 'techLastConfirmedJobMs';
+    if (store[accId]) {
+        store[accId][lastConfKey] = null;
+    }
+
+    const evPayload = typeof buildCooldownEventPayload === 'function'
+        ? buildCooldownEventPayload(accId, jType, `cooldown_${accId}_${jType}_${nowMs}`, nowMs)
+        : null;
+
+    if (evPayload) {
+        pushNotificationEvent(evPayload, false);
+    }
+    return evPayload;
+}
+
 function startNewRoundFromTodo(notifId, accId, category, itemId, d, h, m, options = {}) {
     ensureAudioContextUnlocked();
     const safeD = Math.max(0, parseInt(d, 10) || 0);
@@ -770,10 +851,13 @@ function startQuickPreset(d, h, m) {
     const timerCat = category === 'job_soldier' ? 'soldiers' : (category === 'job_tech' ? 'tech' : category);
     closeQuickNotifModal();
     const res = startNewRoundFromTodo(id, accId, timerCat, itemId, d, h, m);
-    if (res && res.started && res.resolvedCooldownEvent) {
-        setTimeout(() => {
-            openQuickNotifModal(res.resolvedCooldownEvent, '✅ 已開新一輪！推薦預約');
-        }, 80);
+    if (res && res.started) {
+        const followUpEvent = buildFollowUpJobModalEvent(accId, timerCat, res.resolvedCooldownEvent);
+        if (followUpEvent) {
+            setTimeout(() => {
+                openQuickNotifModal(followUpEvent, '✅ 已開新一輪！推薦預約');
+            }, 80);
+        }
     }
 }
 
@@ -1005,12 +1089,16 @@ function saveQuickNotifModal() {
     }
 
     if (cat === 'cooldown_soldier' || cat === 'cooldown_tech') {
-        if (saveBtn) saveBtn.disabled = true;
         const jType = cat.includes('soldier') ? 'soldier' : 'tech';
         const accId = payload.accId || inferAccIdFromMessage(payload.message);
         const sel = document.getElementById('quick_job_sel');
         const val = sel ? sel.value : '';
-        const exactDate = (val && payload._liveRecTime === val && payload._recSlotDate && !isNaN(payload._recSlotDate.getTime()))
+        if (!val) {
+            alert('請先選擇預約時段！');
+            return;
+        }
+        if (saveBtn) saveBtn.disabled = true;
+        const exactDate = (payload._liveRecTime === val && payload._recSlotDate && !isNaN(payload._recSlotDate.getTime()))
             ? new Date(payload._recSlotDate.getTime())
             : null;
         closeQuickNotifModal();
@@ -1044,10 +1132,12 @@ function saveQuickNotifModal() {
         return;
     }
 
-    if (res.resolvedCooldownEvent) {
+    // 第 1 步完成後（非冷卻期、且未有已確認未來職位），一律自動彈出第 2 步約職位
+    const followUpEvent = buildFollowUpJobModalEvent(accId, timerCat, res.resolvedCooldownEvent);
+    if (followUpEvent) {
         setTimeout(() => {
             openQuickNotifModal(
-                res.resolvedCooldownEvent,
+                followUpEvent,
                 `✅ 已開新一輪！推薦預約`
             );
         }, 80);
