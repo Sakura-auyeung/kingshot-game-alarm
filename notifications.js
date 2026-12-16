@@ -618,14 +618,14 @@ function hasAnyIdleSlotInCategory(accId, category) {
     return list.some(it => !it.endTime || it.endTime.getTime() <= nowMs);
 }
 
-// 第 1 步（開新一輪士兵／科技）完成後，自動準備第 2 步「預約職位」視窗資料（保證每次穩定接續）
+// 第 1 步（開新一輪士兵／科技）完成後，自動準備第 2 步「預約職位」視窗資料
 function buildFollowUpJobModalEvent(accId, timerCat, existingResolvedEvent = null) {
     if (timerCat !== 'soldiers' && timerCat !== 'tech') return null;
     const jType = timerCat === 'soldiers' ? 'soldier' : 'tech';
     const now = getAccurateNow();
     const nowMs = now.getTime();
 
-    // 同一職位剛拿到仲喺 10 分鐘冷卻中（例如剛食 Buff 開練），遊戲內暫不能申請同職位
+    // 同一職位剛拿到仲喺 10 分鐘冷卻中，暫不能申請同職位
     if (typeof isJobInCooldown === 'function' && isJobInCooldown(accId, jType, now)) {
         return null;
     }
@@ -639,6 +639,14 @@ function buildFollowUpJobModalEvent(accId, timerCat, existingResolvedEvent = nul
     }
 
     if (existingResolvedEvent) return existingResolvedEvent;
+
+    // 若待辦清單已有未讀的同職位冷卻提醒，直接沿用該條待辦（按確認後會一併銷案）
+    const existingUnreadCooldown = Array.isArray(notifHistory)
+        ? notifHistory.find(n => n && n.unread && (n.accId || inferAccIdFromMessage(n.message)) === accId && n.category === `cooldown_${jType}`)
+        : null;
+    if (existingUnreadCooldown) {
+        return existingUnreadCooldown;
+    }
 
     if (typeof clearCooldownPending === 'function') {
         clearCooldownPending(accId, jType);
