@@ -683,7 +683,6 @@ function updateTimeline(force = false) {
 function tickTimers() {
     if (typeof hasFirebase !== 'undefined' && hasFirebase && typeof dbRef !== 'undefined' && dbRef) {
         if (!isInitialLoadDone) return;
-        if (typeof cloudSyncHoldUntil === 'number' && Date.now() < cloudSyncHoldUntil) return;
     }
 
     const now = getAccurateNow();
@@ -904,12 +903,8 @@ function tickTimers() {
 
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
-        if (typeof holdCloudSyncBriefly === 'function') {
-            holdCloudSyncBriefly(2000);
-        }
-        setTimeout(() => {
-            tickTimers();
-        }, 2050);
+        ensureAudioContextUnlocked();
+        tickTimers();
     }
 });
 
