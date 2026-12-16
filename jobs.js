@@ -353,44 +353,37 @@ function clearCooldownPending(accId, type) {
     saveCooldownPendingState(false);
 }
 
-// 評估 T+10 冷卻結束後應該：跳過(狀態4)、等待職位時段內舊隊列、暫緩(狀態2 >24h)、定即刻通知(狀態1 <=24h 或無隊列補選)
+// 評估 T+10 冷卻結束後應該：跳過(已確認)、等待職位時段內舊隊列、暫緩(>24h)、定即刻通知(<=24h 或無隊列補選)
 function evaluateCooldownEndAction(accId, type, now = getAccurateNow(), jobMs = null) {
     const cat = type === 'soldier' ? 'soldiers' : 'tech';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
-    const manualKey = type === 'soldier' ? 'soldierJobManual' : 'techJobManual';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const nowMs = now.getTime();
 
     const curDate = store[accId]?.[dateKey];
     const isFutureSlot = !!(curDate && !isNaN(curDate.getTime()) && curDate.getTime() > nowMs);
     const isAlreadyConfirmedNext = !!(store[accId]?.[confKey] && isFutureSlot);
-    const isManuallyPickedNext = !!(store[accId]?.[manualKey] && isFutureSlot && (!jobMs || curDate.getTime() !== jobMs));
 
-    // 情況 4：已經手動約咗下一段／已經 ✔ 已確認 -> 唔彈通知、唔響、唔入待辦
-    if (isAlreadyConfirmedNext || isManuallyPickedNext) {
+    // 只有真正「✔ 已確認」未來下一段先跳過；仲係「⏳ 待確認」依然要提醒確認
+    if (isAlreadyConfirmedNext) {
         return { mode: 'skip' };
     }
 
     const activeEnds = getActiveCategoryEndTimesSorted(accId, cat, now);
-    // 情況 3：完全無進行中隊列 -> 依然提醒冷卻已好，方便手動補約下一輪
     if (activeEnds.length === 0) {
         return { mode: 'alert' };
     }
 
-    // 檢測進行中隊列是否在當前職位時段內（[jobMs, jobMs + 30分]）
     const hasNewQueue = jobMs ? hasNewQueueStartedForJob(accId, cat, jobMs) : true;
     if (!hasNewQueue && jobMs && activeEnds.length === 1 && isEndWithinJobSlotWindow(activeEnds[0], jobMs)) {
-        // 單隊列舊訓練且結束時間仍落在當前職位時段內（例如 14:00 職位、14:20 完），可食住現時 Buff 開新輪，先響 1 聲等該輪完
         return { mode: 'gentle_old_queue' };
     }
 
-    // 情況 2：有進行中隊列，但剩餘超過 24 小時 -> 暫緩唔彈住，記住踏入 24 小時嗰刻補彈
     const enter24hMs = activeEnds[0] - 24 * 60 * 60 * 1000;
     if (nowMs < enter24hMs) {
         return { mode: 'defer', deferUntilMs: enter24hMs };
     }
 
-    // 情況 1／舊隊列過咗當前職位時段（例如 15:00 完）或多列隊：一直響＋入待辦＋彈 Windows 通知
     return { mode: 'alert' };
 }
 
@@ -445,7 +438,7 @@ function resolveCooldownPendingAfterTimerStart(accId, category) {
     return evPayload;
 }
 
-// 踏入 24 小時預約期時由 tickTimers 準時補彈提醒（情況 2 -> 情況 1）
+// 踏入 24 小時預約期時由 tickTimers 準時補彈提醒
 function tickCooldownPendingNotifications(now = getAccurateNow()) {
     const nowMs = now.getTime();
     accounts.forEach(acc => {
@@ -711,7 +704,7 @@ function applyJobTimeDirect(accId, type, targetDate, confirmed) {
     saveState();
 }
 
-function setJobTime(accId, type, timeStr, confirmed = false, onSuccess = null) {
+function setJobTime(accId, type, timeStr, confirmed = false, onSuccess = null, exactDate = null) {
     isJobSelectActive = false;
     const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
@@ -737,12 +730,17 @@ function setJobTime(accId, type, timeStr, confirmed = false, onSuccess = null) {
         return;
     }
 
-    const [h, m] = timeStr.split(':').map(Number);
-    const d = getAccurateNow();
-    d.setHours(h, m, 0, 0);
-    const graceMs = confirmed ? 0 : 10 * 60 * 1000;
-    if (d.getTime() <= getAccurateNow().getTime() - graceMs) {
-        d.setDate(d.getDate() + 1);
+    let d;
+    if (exactDate && !isNaN(exactDate.getTime()) && formatTimeHM(exactDate) === timeStr && exactDate.getTime() > getAccurateNow().getTime()) {
+        d = new Date(exactDate.getTime());
+    } else {
+        const [h, m] = timeStr.split(':').map(Number);
+        d = getAccurateNow();
+        d.setHours(h, m, 0, 0);
+        const graceMs = confirmed ? 0 : 10 * 60 * 1000;
+        if (d.getTime() <= getAccurateNow().getTime() - graceMs) {
+            d.setDate(d.getDate() + 1);
+        }
     }
 
     const conflicts = findSameJobCrossAccountConflicts(accId, type, d);
