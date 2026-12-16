@@ -680,6 +680,9 @@ function syncUnconfirmedJobAfterQueueChange(accId, type) {
 }
 
 function applyJobTimeDirect(accId, type, targetDate, confirmed) {
+    if (typeof holdCloudSyncBriefly === 'function') {
+        holdCloudSyncBriefly(2000);
+    }
     const timeKey = type === 'soldier' ? 'soldierJobTime' : 'techJobTime';
     const dateKey = type === 'soldier' ? 'soldierJobDate' : 'techJobDate';
     const confKey = type === 'soldier' ? 'soldierJobConfirmed' : 'techJobConfirmed';
@@ -701,7 +704,7 @@ function applyJobTimeDirect(accId, type, targetDate, confirmed) {
     if (typeof renderGrid === 'function') renderGrid();
     if (typeof updateTimeline === 'function') updateTimeline(true);
     if (typeof renderBellUI === 'function') renderBellUI(false);
-    saveState();
+    saveState(true);
 }
 
 function setJobTime(accId, type, timeStr, confirmed = false, onSuccess = null, exactDate = null) {
